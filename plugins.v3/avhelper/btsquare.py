@@ -1,0 +1,202 @@
+"""BT 广场（1.0.2-beta.1）：Avdb「最新采集入库」按番号聚合的浏览与直下。
+
+与 PT 广场（ptsquare.py）同一个骨架：浏览 → 同番号聚合 → 打分 → 批量读侧索引 →
+过滤 → 卡片。三处刻意复用：
+
+- **票据池**：`ptsquare.TICKETS`（30 分钟服务端内存）——Avdb 候选没有 `_enclosure`，
+  但带 `hash`（magnet），`TaskEngine._resolve_and_download()` 对 BT 段本就收磁力，
+  所以 `/bt-square/download` 与 `/pt-square/download` 走同一条 `download_direct`；
+- **页面缓存**：`ptsquare.PAGES`（键加 `bt:` 前缀，TTL 与容量同一套预算）；
+- **卡片契约**：与 PT 卡逐字段同形（`PtSquareCard`），前端选种弹层原样复用。
+
+数据源是 Avdb 的 `POST /api/v1/articles/search`（最新采集，**登录 Bearer**——X-API-Key
+只放行单番号查询，见 `avdb.py`）。行自带结构化旗标（chinese/uncensored/hd/uhd/free），
+候选构建走 `scoring.candidate_from_avdb`（ed2k 行丢弃，只收 magnet）。
+
+翻页口径：Avdb 服务端分页（page_size=50）；本地筛选（中字/4K/免费/有码无码）在聚合后
+做，所以「下一页」按**原始行数**判断（拉满一页就还有更多），同一页内筛完可能只有几张卡。
+"""
+
+import time
+from typing import Any, Dict, List
+
+from app.sdk.logging import logger
+
+from . import avdb, emby, ptsquare, scoring
+
+PAGE_SIZE = 50                       # Avdb 服务端单页上限 100，取 50 张一屏刚好
+
+
+def _aliases(row: Dict[str, Any]) -> List[str]:
+    """行的番号别名（`APAK-342,APAK-00342` → 两段）；空行给空表。"""
+    text = str(row.get("number") or "").strip()
+    if not text:
+        return []
+    return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def square_payload(plugin: Any, *, website: str = "", kind: str = "all",
+                   ai: bool = False, cnsub: bool = False, res4k: bool = False,
+                   free: bool = False, lib_filter: str = "all", keyword: str = "",
+                   page: int = 1, fresh: bool = False) -> Dict[str, Any]:
+    """BT 广场一页数据：Avdb 最新采集 → 番号聚合 → 打分 → 读侧索引 → 过滤。"""
+    kind = str(kind or "all").strip().lower()
+    if kind not in ("all", "censored", "uncensored"):
+        kind = "all"
+    lib_filter = str(lib_filter or "all").strip().lower()
+    if lib_filter not in ("all", "unowned", "owned"):
+        lib_filter = "all"
+    page = max(1, int(page or 1))
+    keyword = str(keyword or "").strip()
+
+    def fail(message: str) -> Dict[str, Any]:
+        return {"success": False, "message": message, "sites": [], "website": "",
+                "items": [], "page": page, "hasMore": False, "cachedAt": ""}
+
+    rule = plugin.global_rule()
+    base = rule.get("avdbUrl")
+    key = str(rule.get("avdbApiKey") or "")
+    if not rule.get("avdbEnabled") or not avdb.normalize_base(base) or not key:
+        return fail("Avdb 未启用或未配置完整（设置台「下载规则」Avdb 区）")
+
+    cache_key = ("bt:" + ptsquare.page_cache_key(
+        site=f"{website}|{kind}", kind=kind, ai=ai, cnsub=cnsub, res4k=res4k,
+        free=free, lib_filter=lib_filter, keyword=keyword, page=page))
+    if not fresh:
+        cached = ptsquare.PAGES.get(cache_key)
+        if isinstance(cached, dict):
+            return dict(cached, cachedAt=str(cached.get("cachedAt") or ""))
+
+    rows, reason = avdb.search_articles(
+        base, key, rule.get("avdbUser"), rule.get("avdbPass"),
+        page=page, page_size=PAGE_SIZE, website=website, keyword=keyword)
+    if rows is None:
+        return fail(reason or "Avdb 查询失败")
+    if not rows:
+        payload = fail("Avdb 最新采集暂无数据")
+        payload["success"] = True
+        payload["cachedAt"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        return payload
+
+    pref_sites = [str(item) for item in (rule.get("prefSites") or [])]
+    groups: Dict[str, Dict[str, Any]] = {}
+    order: List[str] = []
+    websites: List[str] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        site_key = str(row.get("website") or "").strip()
+        if site_key and site_key not in websites:
+            websites.append(site_key)
+        cand = scoring.candidate_from_avdb(row, pref_sites)
+        if not cand:
+            continue                        # ed2k 行（只收 magnet，纪律同 LTX 时代）
+        aliases = _aliases(row)
+        display = aliases[0] if aliases else "未知番号"
+        norm = emby.norm_key(aliases[0] if aliases else "") or display.upper()
+        cand["_torrent_id"] = str(row.get("id") or "")   # 同番号同题的两条行票据不能相撞
+        group = groups.get(norm)
+        if group is None:
+            group = {"key": norm, "number": display, "torrents": [],
+                     "cover_hint": "", "websites": set()}
+            groups[norm] = group
+            order.append(norm)
+        group["websites"].add(site_key)
+        if not group.get("cover_hint"):
+            group["cover_hint"] = str(row.get("preview_image") or "")
+        scoring.score_candidate(cand, rule)
+        token = ptsquare.remember_ticket(
+            f"Avdb·{site_key}", group["number"], "", "", cand)
+        group["torrents"].append(ptsquare._option(token, cand))
+
+    for norm in order:
+        group = groups[norm]
+        options = [item for item in group["torrents"]
+                   if ptsquare._keep_option(item, ai=ai, cnsub=cnsub, res4k=res4k, free=free)]
+        options = [item for item in options if ptsquare._filter_kind(item, kind)]
+        options.sort(key=lambda item: (0 if item.get("pass") else 1,
+                                       -int(item.get("score") or 0)))
+        group["torrents"] = options
+
+    numbers = [groups[norm]["number"] for norm in order if groups[norm]["torrents"]]
+    try:
+        views = plugin.film_views(numbers) if numbers else {}
+    except Exception as error:                              # noqa: BLE001
+        logger.error(f"AVHelper BT 广场读侧投影失败：{error}")
+        views = {}
+    try:
+        lib_index = plugin.emby().index() or {}
+    except Exception as error:                              # noqa: BLE001
+        logger.error(f"AVHelper BT 广场读取 Emby 索引失败：{error}")
+        lib_index = {}
+    favs = ptsquare._fav_names(plugin)
+
+    items: List[Dict[str, Any]] = []
+    for norm in order:
+        group = groups[norm]
+        options = group["torrents"]
+        if not options:
+            continue
+        number = str(group["number"])
+        view = views.get(number) or {}
+        lib_entry = ptsquare._lib_of(lib_index, number)
+        if lib_filter == "unowned" and lib_entry:
+            continue
+        if lib_filter == "owned" and not lib_entry:
+            continue
+        rep = options[0]
+        actor, actor_jp = ptsquare._actor_of(view)
+        cover = ptsquare._cover_of(plugin, group, view)
+        states = view.get("states") if isinstance(view.get("states"), dict) else {}
+        dl_state = str(states.get("download") or "")
+        flags = [ptsquare._option_flags(item) for item in options]
+        for item in options:
+            item["number"] = number
+        items.append({
+            "key": norm,
+            "number": number,
+            "title": str(rep.get("sub") or "") or str(rep.get("title") or ""),
+            "cover": cover,
+            "thumb": cover,
+            "actor": actor,
+            "actorFavorited": bool((actor and actor in favs) or (actor_jp and actor_jp in favs)),
+            "downloaded": dl_state == "completed" or bool(states.get("library") == "in_library"),
+            "downloading": dl_state == "downloading",
+            "cnsub": any(item["cnsub"] for item in flags),
+            "aiUncensored": any(item["ai"] for item in flags),
+            "res4k": any(item["res4k"] for item in flags),
+            "free": any(item["free"] for item in flags),
+            "lib": ptsquare._lib_payload(lib_entry),
+            "upgradeHint": emby.compare_upgrade(lib_entry, rep) if lib_entry else "",
+            "torrents": options,
+        })
+
+    payload: Dict[str, Any] = {
+        "success": True,
+        # 站点页签：Avdb 的 website 值（x1080x / ltx / …）+ 全部
+        "sites": [{"name": "", "adapterLabel": "全部"}]
+                 + [{"name": name, "adapterLabel": f"Avdb·{name}"} for name in websites],
+        "website": str(website or ""),
+        "items": items,
+        "page": page,
+        # 原始行拉满一页 = 大概率还有更多（本地筛选可能把这一页筛空，但仍可翻）
+        "hasMore": len(rows) >= PAGE_SIZE,
+        "cachedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "message": "" if items else "该筛选下暂无结果",
+    }
+    ptsquare.PAGES.set(cache_key, dict(payload))
+    return payload
+
+
+def forget() -> None:
+    """清空 BT 广场的页面缓存（票据池与 PT 广场共用，不在这里清）。"""
+    for key in list(getattr(ptsquare.PAGES, "_data", {}) or {}):
+        if isinstance(key, str) and key.startswith("bt:"):
+            ptsquare.PAGES.invalidate(key)
+
+
+def download_direct(plugin: Any, token: Any, *, wash_mode: str = "",
+                    image_base: str = "") -> Dict[str, Any]:
+    """选种直下：与 PT 广场同一条 `download_direct`（票据里 Avdb 候选带 magnet hash）。"""
+    return plugin.engine.download_direct(
+        ptsquare.take_ticket(token), wash_mode=wash_mode, image_base=image_base)

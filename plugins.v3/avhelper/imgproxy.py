@@ -48,6 +48,10 @@ ALLOWED_HOSTS = {
     # 馒头成人区种子封面（`imageList` 首图）。空 Referer 实测 403，
     # 带 `Referer: https://kp.m-team.cc/` 返回 200 image/jpeg（见 REFERERS）。
     "img.m-team.cc",
+    # Avdb 聚合行的预览图（BT 广场，1.0.2-beta.1）：DMM 的 .com 域与 LTX 破解源的
+    # 图床，实测两者空 Referer 均 200 image/jpeg（2026-11-30 本机直连）。
+    "awsimgsrc.dmm.com",
+    "upload18.cc",
 }
 
 #: 后缀匹配的图床域（**必须以 `.` 开头**，只匹配子域，不匹配域本身）。
@@ -81,6 +85,9 @@ REFERERS: Dict[str, str] = {
     "img.m-team.cc": "https://kp.m-team.cc/",
     "pics.dmm.co.jp": "",
     "awsimgsrc.dmm.co.jp": "",
+    # Avdb 预览图两源：实测空 Referer 200（2026-11-30）
+    "awsimgsrc.dmm.com": "",
+    "upload18.cc": "",
 }
 
 #: 后缀域 → Referer（键同样以 `.` 开头）。

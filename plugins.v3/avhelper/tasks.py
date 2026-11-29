@@ -58,6 +58,10 @@ DEFAULT_RULE: Dict[str, Any] = {
     "avdbEnabled": False,
     "avdbUrl": "",
     "avdbApiKey": "",
+    # Avdb 账密（BT 广场的「最新采集」列表要登录 Bearer；X-API-Key 只放行单番号查询）。
+    # 明文存 rule kv（与 Emby token / Avdb 令牌同级口径），日志与界面永不回显。
+    "avdbUser": "",
+    "avdbPass": "",
     "sourceOrder": ["pt", "avdb", "javdb"],
     # 破解关键字词表（1.0.1-beta.1 合并旧线 FEAT-01）：命中 +24 压过 AI破解 +16/泛破解 +14
     # （见 `scoring.score_candidate`）；词表空 = 旧行为。`requireCrackKeyword` 硬门槛默认关。

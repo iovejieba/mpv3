@@ -158,7 +158,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
               ]),
               default: _withCtx(() => [
                 _createVNode(_component_v_card_title, null, {
-                  default: _withCtx(() => _cache[18] || (_cache[18] = [
+                  default: _withCtx(() => _cache[20] || (_cache[20] = [
                     _createTextVNode("下载规则")
                   ])),
                   _: 1
@@ -168,7 +168,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
             }),
             _createVNode(_component_v_card_text, null, {
               default: _withCtx(() => [
-                _cache[24] || (_cache[24] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mb-1" }, "分辨率策略", -1)),
+                _cache[26] || (_cache[26] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mb-1" }, "分辨率策略", -1)),
                 _createVNode(_component_v_btn_toggle, {
                   "model-value": props.rule.res,
                   mandatory: "",
@@ -263,7 +263,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                     disabled: ""
                   }, null, 8, ["model-value"])
                 ]),
-                _cache[25] || (_cache[25] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mb-1" }, "资源源顺序（前一级没命中才找后一级）", -1)),
+                _cache[27] || (_cache[27] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mb-1" }, "资源源顺序（前一级没命中才找后一级）", -1)),
                 _createElementVNode("div", _hoisted_2, [
                   (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(sourceItems.value, (item, index) => {
                     return _openBlock(), _createElementBlock("div", {
@@ -292,7 +292,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                     ]);
                   }), 128))
                 ]),
-                _cache[26] || (_cache[26] = _createElementVNode("p", { class: "text-caption text-medium-emphasis mb-3" }, " 逐级早停：某一级找到合格候选就不再往后找。把「Avdb 本地库」拖到最前 = 优先用你自己的 40w 磁力库（纯本地检索，最快）。 ", -1)),
+                _cache[28] || (_cache[28] = _createElementVNode("p", { class: "text-caption text-medium-emphasis mb-3" }, " 逐级早停：某一级找到合格候选就不再往后找。把「Avdb 本地库」拖到最前 = 优先用你自己的 40w 磁力库（纯本地检索，最快）。 ", -1)),
                 _createVNode(_component_v_switch, {
                   "model-value": props.rule.avdbEnabled,
                   color: "primary",
@@ -323,8 +323,32 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                     clearable: "",
                     "hide-details": "",
                     "onUpdate:modelValue": _cache[9] || (_cache[9] = (value) => patch("avdbApiKey", value ?? ""))
+                  }, null, 8, ["model-value"]),
+                  _createVNode(_component_v_text_field, {
+                    "model-value": props.rule.avdbUser,
+                    label: "Avdb 账号（BT 广场用）",
+                    placeholder: "Avdb 网页登录的账号",
+                    variant: "outlined",
+                    density: "comfortable",
+                    clearable: "",
+                    "hide-details": "",
+                    autocomplete: "off",
+                    "onUpdate:modelValue": _cache[10] || (_cache[10] = (value) => patch("avdbUser", value ?? ""))
+                  }, null, 8, ["model-value"]),
+                  _createVNode(_component_v_text_field, {
+                    "model-value": props.rule.avdbPass,
+                    label: "Avdb 密码",
+                    type: "password",
+                    placeholder: "BT 广场「最新采集」要登录态",
+                    variant: "outlined",
+                    density: "comfortable",
+                    clearable: "",
+                    "hide-details": "",
+                    autocomplete: "new-password",
+                    "onUpdate:modelValue": _cache[11] || (_cache[11] = (value) => patch("avdbPass", value ?? ""))
                   }, null, 8, ["model-value"])
                 ]),
+                _cache[29] || (_cache[29] = _createElementVNode("p", { class: "text-caption text-medium-emphasis mb-3" }, " 地址 + API 令牌供资源源（候选注入）使用；账号 + 密码供「BT 广场」的 最新采集列表使用（Avdb 该接口要登录态），只存本地、日志不回显。 ", -1)),
                 _createVNode(_component_v_switch, {
                   "model-value": props.rule.btFallback,
                   color: "primary",
@@ -332,13 +356,13 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                   inset: "",
                   label: "javdb 磁力兜底",
                   class: "mb-3",
-                  "onUpdate:modelValue": _cache[10] || (_cache[10] = (value) => patch("btFallback", value === true))
+                  "onUpdate:modelValue": _cache[12] || (_cache[12] = (value) => patch("btFallback", value === true))
                 }, null, 8, ["model-value"]),
-                _cache[27] || (_cache[27] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mb-1" }, "破解关键字词表", -1)),
+                _cache[30] || (_cache[30] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mb-1" }, "破解关键字词表", -1)),
                 _createElementVNode("div", _hoisted_6, [
                   _createVNode(_component_v_text_field, {
                     modelValue: crackInput.value,
-                    "onUpdate:modelValue": _cache[11] || (_cache[11] = ($event) => crackInput.value = $event),
+                    "onUpdate:modelValue": _cache[13] || (_cache[13] = ($event) => crackInput.value = $event),
                     label: "加一个关键字（如 LTX、ExoticaZ 组名）",
                     variant: "outlined",
                     density: "comfortable",
@@ -346,7 +370,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                     clearable: "",
                     class: "flex-grow-1",
                     onKeyup: _withKeys(addCrackKeyword, ["enter"]),
-                    "onClick:clear": _cache[12] || (_cache[12] = () => {
+                    "onClick:clear": _cache[14] || (_cache[14] = () => {
                       crackInput.value = "";
                     })
                   }, null, 8, ["modelValue"]),
@@ -358,7 +382,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                     class: "ms-2",
                     onClick: addCrackKeyword
                   }, {
-                    default: _withCtx(() => _cache[19] || (_cache[19] = [
+                    default: _withCtx(() => _cache[21] || (_cache[21] = [
                       _createTextVNode("添加")
                     ])),
                     _: 1
@@ -389,9 +413,9 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                   inset: "",
                   label: "必须命中关键字（硬门槛，词表非空才生效）",
                   class: "mb-3",
-                  "onUpdate:modelValue": _cache[13] || (_cache[13] = (value) => patch("requireCrackKeyword", value === true))
+                  "onUpdate:modelValue": _cache[15] || (_cache[15] = (value) => patch("requireCrackKeyword", value === true))
                 }, null, 8, ["model-value"]),
-                _cache[28] || (_cache[28] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mb-1" }, "命中之后", -1)),
+                _cache[31] || (_cache[31] = _createElementVNode("div", { class: "text-caption text-medium-emphasis mb-1" }, "命中之后", -1)),
                 _createVNode(_component_v_btn_toggle, {
                   "model-value": props.rule.trigger,
                   mandatory: "",
@@ -399,17 +423,17 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                   variant: "outlined",
                   color: "primary",
                   class: "mb-4",
-                  "onUpdate:modelValue": _cache[14] || (_cache[14] = (value) => value && patch("trigger", value))
+                  "onUpdate:modelValue": _cache[16] || (_cache[16] = (value) => value && patch("trigger", value))
                 }, {
                   default: _withCtx(() => [
                     _createVNode(_component_v_btn, { value: "notify" }, {
-                      default: _withCtx(() => _cache[20] || (_cache[20] = [
+                      default: _withCtx(() => _cache[22] || (_cache[22] = [
                         _createTextVNode("仅通知")
                       ])),
                       _: 1
                     }),
                     _createVNode(_component_v_btn, { value: "auto" }, {
-                      default: _withCtx(() => _cache[21] || (_cache[21] = [
+                      default: _withCtx(() => _cache[23] || (_cache[23] = [
                         _createTextVNode("自动下载")
                       ])),
                       _: 1
@@ -418,7 +442,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                   _: 1
                 }, 8, ["model-value"]),
                 _createElementVNode("div", _hoisted_8, [
-                  _cache[23] || (_cache[23] = _createElementVNode("div", { class: "text-caption text-medium-emphasis" }, "搜索范围", -1)),
+                  _cache[25] || (_cache[25] = _createElementVNode("div", { class: "text-caption text-medium-emphasis" }, "搜索范围", -1)),
                   _createElementVNode("div", _hoisted_9, _toDisplayString(scopeText.value), 1),
                   _createVNode(_component_v_btn, {
                     size: "small",
@@ -427,7 +451,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                     "prepend-icon": "mdi-checkbox-multiple-marked-outline",
                     onClick: openPick
                   }, {
-                    default: _withCtx(() => _cache[22] || (_cache[22] = [
+                    default: _withCtx(() => _cache[24] || (_cache[24] = [
                       _createTextVNode("选择站点")
                     ])),
                     _: 1
@@ -441,7 +465,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
         }),
         _createVNode(_component_v_dialog, {
           modelValue: pickOpen.value,
-          "onUpdate:modelValue": _cache[17] || (_cache[17] = ($event) => pickOpen.value = $event),
+          "onUpdate:modelValue": _cache[19] || (_cache[19] = ($event) => pickOpen.value = $event),
           "max-width": "640",
           scrollable: "",
           attach: "body"
@@ -456,7 +480,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                       color: "primary",
                       class: "me-2"
                     }),
-                    _cache[29] || (_cache[29] = _createTextVNode(" 选择站点 "))
+                    _cache[32] || (_cache[32] = _createTextVNode(" 选择站点 "))
                   ]),
                   _: 1
                 }),
@@ -470,7 +494,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                   default: _withCtx(() => [
                     _createVNode(_component_v_text_field, {
                       modelValue: pickQuery.value,
-                      "onUpdate:modelValue": _cache[15] || (_cache[15] = ($event) => pickQuery.value = $event),
+                      "onUpdate:modelValue": _cache[17] || (_cache[17] = ($event) => pickQuery.value = $event),
                       label: "按名字筛选",
                       "prepend-inner-icon": "mdi-magnify",
                       variant: "outlined",
@@ -485,7 +509,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                         variant: "text",
                         onClick: pickAll
                       }, {
-                        default: _withCtx(() => _cache[30] || (_cache[30] = [
+                        default: _withCtx(() => _cache[33] || (_cache[33] = [
                           _createTextVNode("全选（当前筛选）")
                         ])),
                         _: 1
@@ -495,7 +519,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                         variant: "text",
                         onClick: pickNone
                       }, {
-                        default: _withCtx(() => _cache[31] || (_cache[31] = [
+                        default: _withCtx(() => _cache[34] || (_cache[34] = [
                           _createTextVNode("全不选（当前筛选）")
                         ])),
                         _: 1
@@ -531,9 +555,9 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                     _createVNode(_component_v_spacer),
                     _createVNode(_component_v_btn, {
                       variant: "text",
-                      onClick: _cache[16] || (_cache[16] = ($event) => pickOpen.value = false)
+                      onClick: _cache[18] || (_cache[18] = ($event) => pickOpen.value = false)
                     }, {
-                      default: _withCtx(() => _cache[32] || (_cache[32] = [
+                      default: _withCtx(() => _cache[35] || (_cache[35] = [
                         _createTextVNode("取消")
                       ])),
                       _: 1
@@ -543,7 +567,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                       variant: "flat",
                       onClick: pickConfirm
                     }, {
-                      default: _withCtx(() => _cache[33] || (_cache[33] = [
+                      default: _withCtx(() => _cache[36] || (_cache[36] = [
                         _createTextVNode("确定")
                       ])),
                       _: 1
@@ -562,6 +586,6 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
   }
 });
 
-const RulePanel = /* @__PURE__ */ _export_sfc(_sfc_main, [["__scopeId", "data-v-d5a15bd1"]]);
+const RulePanel = /* @__PURE__ */ _export_sfc(_sfc_main, [["__scopeId", "data-v-2b7617e1"]]);
 
 export { RulePanel as default };

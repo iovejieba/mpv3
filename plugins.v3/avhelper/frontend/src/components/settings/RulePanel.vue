@@ -320,7 +320,34 @@ function pickConfirm(): void {
           hide-details
           @update:model-value="(value: any) => patch('avdbApiKey', value ?? '')"
         />
+        <v-text-field
+          :model-value="props.rule.avdbUser"
+          label="Avdb 账号（BT 广场用）"
+          placeholder="Avdb 网页登录的账号"
+          variant="outlined"
+          density="comfortable"
+          clearable
+          hide-details
+          autocomplete="off"
+          @update:model-value="(value: any) => patch('avdbUser', value ?? '')"
+        />
+        <v-text-field
+          :model-value="props.rule.avdbPass"
+          label="Avdb 密码"
+          type="password"
+          placeholder="BT 广场「最新采集」要登录态"
+          variant="outlined"
+          density="comfortable"
+          clearable
+          hide-details
+          autocomplete="new-password"
+          @update:model-value="(value: any) => patch('avdbPass', value ?? '')"
+        />
       </div>
+      <p class="text-caption text-medium-emphasis mb-3">
+        地址 + API 令牌供资源源（候选注入）使用；账号 + 密码供「BT 广场」的
+        最新采集列表使用（Avdb 该接口要登录态），只存本地、日志不回显。
+      </p>
 
       <v-switch
         :model-value="props.rule.btFallback"

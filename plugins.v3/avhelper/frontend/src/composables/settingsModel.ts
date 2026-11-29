@@ -26,6 +26,9 @@ export interface RuleState {
   avdbEnabled: boolean
   avdbUrl: string
   avdbApiKey: string
+  /** Avdb 账密（BT 广场的「最新采集」列表要登录 Bearer，1.0.2-beta.1 加）。 */
+  avdbUser: string
+  avdbPass: string
   /** 资源源顺序（`pt`/`avdb`/`javdb`，顺序有意义）；缺项由后端 `_source_order()` 补尾。 */
   sourceOrder: string[]
   /** 破解关键字词表（1.0.1-beta.1 合并旧线 FEAT-01）：命中 +24，压过泛破解 +14。 */
@@ -125,6 +128,8 @@ export const RULE_FALLBACK: RuleState = {
   avdbEnabled: false,
   avdbUrl: '',
   avdbApiKey: '',
+  avdbUser: '',
+  avdbPass: '',
   sourceOrder: ['pt', 'avdb', 'javdb'],
   crackKeywords: [],
   requireCrackKeyword: false,
@@ -224,6 +229,8 @@ export function toRuleState(raw: unknown): RuleState {
     avdbEnabled: bool(src.avdbEnabled, RULE_FALLBACK.avdbEnabled),
     avdbUrl: str(src.avdbUrl, RULE_FALLBACK.avdbUrl),
     avdbApiKey: str(src.avdbApiKey, RULE_FALLBACK.avdbApiKey),
+    avdbUser: str(src.avdbUser, RULE_FALLBACK.avdbUser),
+    avdbPass: str(src.avdbPass, RULE_FALLBACK.avdbPass),
     sourceOrder: Array.isArray(src.sourceOrder)
       ? strList(src.sourceOrder).filter(name => name === 'pt' || name === 'avdb' || name === 'javdb')
       : RULE_FALLBACK.sourceOrder,

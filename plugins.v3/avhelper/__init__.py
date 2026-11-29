@@ -27,7 +27,7 @@ from app.sdk.logging import logger
 from app.sdk.plugin import _PluginBase
 from app.sdk.scheduler import add_plugin_once_job, remove_plugin_once_job
 
-from . import cache, emby, imgproxy, notify, paths, projection, ptsquare, scoring
+from . import btsquare, cache, emby, imgproxy, notify, paths, projection, ptsquare, scoring
 from .client import JavdbClient, mask, reset as reset_javdb_state
 from .notify import CHANNELS, DEFAULT_SUBCHECK_CRON, PUSH_KINDS, Notifier, parse_cron
 from .ratelimit import RateLimiter
@@ -135,7 +135,7 @@ class AVHelper(_PluginBase):
         "https://raw.githubusercontent.com/ssmengyan/"
         "MoviePilot-Plugins-AV/main/icons/avhelper.png"
     )
-    plugin_version = "1.0.1-beta.1"
+    plugin_version = "1.0.2-beta.1"
     plugin_label = "发现"
     plugin_author = "ssmengyan"
     plugin_config_prefix = "avhelper_"
@@ -753,6 +753,22 @@ class AVHelper(_PluginBase):
                 "auth": "bear",
                 "summary": "PT 广场选种直下",
                 "description": "POST {token, washMode}：票据 30 分钟有效，过期要求刷新列表",
+            },
+            {
+                "path": "/bt-square",
+                "endpoint": self.api_bt_square,
+                "methods": ["GET"],
+                "auth": "bear",
+                "summary": "BT 广场(Avdb 最新采集)",
+                "description": "Avdb 最新采集入库按番号聚合浏览；需要设置台配置 Avdb 并启用",
+            },
+            {
+                "path": "/bt-square/download",
+                "endpoint": self.api_bt_square_download,
+                "methods": ["POST"],
+                "auth": "bear",
+                "summary": "BT 广场选种直下",
+                "description": "POST {token, washMode}：与 PT 广场同一条 download_direct（Avdb 磁力候选）",
             },
             {
                 "path": "/check",
@@ -1712,6 +1728,61 @@ class AVHelper(_PluginBase):
 
     async def api_pt_square_download(self, request: Request) -> Dict[str, Any]:
         """`POST /pt-square/download`：用服务端票据直接提交下载（票据过期要求刷新列表）。"""
+        payload = await self._json_body(request)
+        token = str(payload.get("token") or "").strip()
+        if not token:
+            return {"success": False, "ok": False, "message": "缺少下载票据，请刷新列表重试"}
+        ticket = ptsquare.take_ticket(token)
+        if not ticket:
+            return {"success": False, "ok": False, "message": "票据已过期，请刷新列表重试"}
+        result = await asyncio.to_thread(
+            self.engine.download_direct,
+            ticket,
+            wash_mode=wash_mode_of(payload.get("washMode")),
+            image_base=str(request.base_url).rstrip("/"),
+        )
+        message = str(result.get("message") or "")
+        if result.get("ok"):
+            message += self._duplicate_note(result.get("number"))
+        return {
+            "success": bool(result.get("ok")),
+            "ok": bool(result.get("ok")),
+            "message": message,
+            "hash": result.get("hash"),
+            "downloader": result.get("downloader"),
+            "number": result.get("number"),
+            "site": result.get("site"),
+            "spec": result.get("spec"),
+            "queue": await self._queue_snapshot(fresh=True),
+        }
+
+    def api_bt_square(self, website: str = "", kind: str = "all", ai: int = 0,
+                      cnsub: int = 0, res4k: int = 0, free: int = 0,
+                      libFilter: str = "all", keyword: str = "", page: int = 1,
+                      fresh: int = 0) -> Dict[str, Any]:
+        """`GET /bt-square`：BT 广场一页（Avdb 最新采集入库，按番号聚合后的卡片墙）。"""
+        try:
+            return btsquare.square_payload(
+                self,
+                website=website,
+                kind=kind,
+                ai=bool(to_int(ai)),
+                cnsub=bool(to_int(cnsub)),
+                res4k=bool(to_int(res4k)),
+                free=bool(to_int(free)),
+                lib_filter=libFilter,
+                keyword=keyword,
+                page=to_int(page) or 1,
+                fresh=bool(to_int(fresh)),
+            )
+        except Exception as error:
+            logger.error(f"AVHelper BT 广场读取失败：{error}")
+            return {"success": False, "sites": [], "website": "", "items": [], "page": 1,
+                    "hasMore": False, "cachedAt": "",
+                    "message": f"BT 广场读取失败：{str(error)[:160]}"}
+
+    async def api_bt_square_download(self, request: Request) -> Dict[str, Any]:
+        """`POST /bt-square/download`：与 PT 广场同一条 download_direct（Avdb 磁力候选）。"""
         payload = await self._json_body(request)
         token = str(payload.get("token") or "").strip()
         if not token:

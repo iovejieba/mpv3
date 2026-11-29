@@ -40,6 +40,7 @@ const DownloadsView = definePluginAsync(() => import('./views/DownloadsView.vue'
 const LibraryView = definePluginAsync(() => import('./views/LibraryView.vue'))
 const SiteSearchView = definePluginAsync(() => import('./views/SiteSearchView.vue'))
 const PtSquareView = definePluginAsync(() => import('./views/PtSquareView.vue'))
+const BtSquareView = definePluginAsync(() => import('./views/BtSquareView.vue'))
 
 const DetailDrawer = definePluginAsync(() => import('./detail/DetailDrawer.vue'))
 const NotifyDrawer = definePluginAsync(() => import('./detail/NotifyDrawer.vue'))
@@ -82,6 +83,8 @@ const DATA_SECTIONS: SectionItem[] = [
   { key: 'discover', title: '发现榜单', icon: 'mdi-chart-line' },
   // 「PT 广场」（方案 §4.1）：站点成人区的当页种子按番号聚合成卡片墙，卡片上直接下单。
   { key: 'ptsquare', title: 'PT 广场', icon: 'mdi-compass-rose' },
+  // 「BT 广场」（1.0.2-beta.1）：Avdb 最新采集入库按番号聚合，骨架与 PT 广场同一套。
+  { key: 'btsquare', title: 'BT 广场', icon: 'mdi-download-network' },
   { key: 'actors', title: '我的演员', icon: 'mdi-account-star' },
   { key: 'subs', title: '订阅', icon: 'mdi-rss' },
   { key: 'tasks', title: '任务', icon: 'mdi-clipboard-list' },
@@ -109,6 +112,7 @@ const pluginId = computed(() => props.pluginId || props.sourcePluginId || '')
 const NATIVE_VIEWS: Record<string, Component> = {
   discover: DiscoverView,
   ptsquare: PtSquareView,
+  btsquare: BtSquareView,
   sitesearch: SiteSearchView,
   downloads: DownloadsView,
   library: LibraryView,
