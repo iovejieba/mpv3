@@ -69,6 +69,8 @@ export interface PtTorrent {
   score?: number | null
   pass?: boolean
   pageUrl?: string
+  /** BT 广场的磁力行（1.0.2-beta.4）：没有做种数，选种弹层据此隐藏「⬆N」。 */
+  bt?: boolean
 }
 
 /** 库内一个版本（后端 `lib.versions[]`）。 */

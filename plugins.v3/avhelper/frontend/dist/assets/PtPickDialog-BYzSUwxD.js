@@ -181,8 +181,11 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                           torrent.free ? (_openBlock(), _createElementBlock("span", _hoisted_12, _toDisplayString(torrent.discountLabel || "FREE"), 1)) : _createCommentVNode("", true),
                           torrent.spec ? (_openBlock(), _createElementBlock("span", _hoisted_13, _toDisplayString(torrent.spec), 1)) : _createCommentVNode("", true),
                           _createElementVNode("span", _hoisted_14, [
-                            _createTextVNode(_toDisplayString(torrent.size || "—") + " · ⬆" + _toDisplayString(seedersOf(torrent)), 1),
-                            dateOf(torrent) ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                            _createTextVNode(_toDisplayString(torrent.size || "—"), 1),
+                            torrent.bt !== true ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                              _createTextVNode(" · ⬆" + _toDisplayString(seedersOf(torrent)), 1)
+                            ], 64)) : _createCommentVNode("", true),
+                            dateOf(torrent) ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
                               _createTextVNode(" · " + _toDisplayString(dateOf(torrent)), 1)
                             ], 64)) : _createCommentVNode("", true)
                           ])
@@ -217,6 +220,6 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
   }
 });
 
-const PtPickDialog = /* @__PURE__ */ _export_sfc(_sfc_main, [["__scopeId", "data-v-11333cc8"]]);
+const PtPickDialog = /* @__PURE__ */ _export_sfc(_sfc_main, [["__scopeId", "data-v-8825d0fe"]]);
 
 export { PtPickDialog as default };

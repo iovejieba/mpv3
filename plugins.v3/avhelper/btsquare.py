@@ -25,13 +25,54 @@ token 进设置台即可（Avdb 的 JWT 无 exp，长期有效，见 `avdb.py`�
 
 import json
 import time
-from typing import Any, Dict, List, Optional
+import urllib.request
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.sdk.logging import logger
 
 from . import avdb, emby, ptsquare, scoring
+from .projection import BoundedTTLCache
 
 PAGE_SIZE = 50                       # Avdb 服务端单页上限 100，取 50 张一屏刚好
+
+# 封面走**插件自己的代理路由**（/bt-square/cover?tid=，匿名开放）而不是 /img：
+# imgproxy 只放行 https 图床，Avdb 是内网 http 服务，强改它的 SSRF 纪律不值当；
+# 专用路由把 X-API-Key 关在服务端，<img> 直接可挂（与 /img 的 allow_anonymous 同口径）。
+PLUGIN_API_ID = "AVHelper"           # 与 __init__.PLUGIN_ID 同值（避免循环 import；分身同 id）
+_COVERS: BoundedTTLCache = BoundedTTLCache(maxsize=512, ttl=3600)
+
+
+def cover_path(tid: Any) -> str:
+    """条目封面的插件代理地址（<img> 直接可挂的相对路径）。"""
+    key = str(tid or "").strip()
+    return f"/api/v1/plugin/{PLUGIN_API_ID}/bt-square/cover?tid={key}" if key.isdigit() else ""
+
+
+def fetch_cover(base_url: Any, api_key: Any, tid: Any,
+                timeout: float = avdb.DEFAULT_TIMEOUT) -> Tuple[Optional[bytes], str]:
+    """从 Avdb 拉条目封面字节（带 X-API-Key，服务端专用）；只收 JPEG/PNG。"""
+    key = str(tid or "").strip()
+    if not key.isdigit():
+        return None, ""
+    cached = _COVERS.get(key)
+    if isinstance(cached, tuple):
+        return cached
+    base = avdb.normalize_base(base_url)
+    api = str(api_key or "").strip()
+    if not base or not api:
+        return None, ""
+    request = urllib.request.Request(base + f"/api/v1/articles/{key}/cover",
+                                     headers={"X-API-Key": api})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as resp:
+            blob = resp.read()
+            media = str(resp.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
+    except Exception:                                       # noqa: BLE001 - 封面失败只影响这一张
+        return None, ""
+    if media not in ("image/jpeg", "image/png") or not blob:
+        return None, ""
+    _COVERS.set(key, (blob, media))
+    return blob, media
 
 
 def _aliases(row: Dict[str, Any]) -> List[str]:
@@ -210,16 +251,20 @@ def square_payload(plugin: Any, *, website: str = "", kind: str = "all",
         group = groups.get(norm)
         if group is None:
             group = {"key": norm, "number": display, "torrents": [],
-                     "cover_hint": "", "websites": set()}
+                     "cover_hint": "", "tid": "", "websites": set()}
             groups[norm] = group
             order.append(norm)
         group["websites"].add(site_key)
+        if not group.get("tid") and str(row.get("tid") or "").isdigit():
+            group["tid"] = str(row.get("tid"))
         if not group.get("cover_hint"):
             group["cover_hint"] = _cover_hint(row)
         scoring.score_candidate(cand, rule)
         token = ptsquare.remember_ticket(
             f"Avdb·{site_key}", group["number"], "", "", cand)
-        group["torrents"].append(ptsquare._option(token, cand))
+        option = ptsquare._option(token, cand)
+        option["bt"] = True                     # 选种弹层据此隐藏「⬆做种」（磁力行没有做种数）
+        group["torrents"].append(option)
 
     for norm in order:
         group = groups[norm]
@@ -254,7 +299,9 @@ def square_payload(plugin: Any, *, website: str = "", kind: str = "all",
         lib_entry = ptsquare._lib_of(lib_index, number)
         rep = options[0]
         actor, actor_jp = ptsquare._actor_of(view)
-        cover = ptsquare._cover_of(plugin, group, view)
+        # 封面优先 Avdb 自家的 cover 端点（每条都有真图，走插件代理路由，key 不出后端）；
+        # 拿不到再退读侧投影的元数据封面（/img 白名单图床）。
+        cover = cover_path(group.get("tid")) or ptsquare._cover_of(plugin, group, view)
         states = view.get("states") if isinstance(view.get("states"), dict) else {}
         dl_state = str(states.get("download") or "")
         flags = [ptsquare._option_flags(item) for item in options]

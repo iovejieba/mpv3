@@ -135,7 +135,7 @@ class AVHelper(_PluginBase):
         "https://raw.githubusercontent.com/ssmengyan/"
         "MoviePilot-Plugins-AV/main/icons/avhelper.png"
     )
-    plugin_version = "1.0.2-beta.3"
+    plugin_version = "1.0.2-beta.4"
     plugin_label = "发现"
     plugin_author = "ssmengyan"
     plugin_config_prefix = "avhelper_"
@@ -761,6 +761,14 @@ class AVHelper(_PluginBase):
                 "auth": "bear",
                 "summary": "BT 广场(Avdb 最新采集)",
                 "description": "Avdb 最新采集入库按番号聚合浏览；需要设置台配置 Avdb 并启用",
+            },
+            {
+                "path": "/bt-square/cover",
+                "endpoint": self.api_bt_square_cover,
+                "methods": ["GET"],
+                "allow_anonymous": True,
+                "summary": "BT 广场条目封面(Avdb 代理)",
+                "description": "GET ?tid=：X-API-Key 留在服务端，匿名 <img> 可挂（/img 同口径）",
             },
             {
                 "path": "/bt-square/download",
@@ -1780,6 +1788,22 @@ class AVHelper(_PluginBase):
             return {"success": False, "sites": [], "website": "", "items": [], "page": 1,
                     "hasMore": False, "cachedAt": "",
                     "message": f"BT 广场读取失败：{str(error)[:160]}"}
+
+    def api_bt_square_cover(self, request: Request, tid: str = "") -> Response:
+        """`GET /bt-square/cover?tid=`：Avdb 条目封面（匿名开放，/img 同口径）。
+
+        X-API-Key 留在服务端（<img> 挂不了鉴权头）；tid 只认纯数字，不校验通过就 404。
+        命中缓存（1 小时）不发 Avdb 请求。
+        """
+        rule = self.global_rule()
+        blob, media = btsquare.fetch_cover(rule.get("avdbUrl"), rule.get("avdbApiKey"), tid)
+        if blob is None:
+            return Response(status_code=404)
+        return Response(
+            content=blob,
+            media_type=media or "image/jpeg",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
 
     async def api_bt_square_download(self, request: Request) -> Dict[str, Any]:
         """`POST /bt-square/download`：与 PT 广场同一条 download_direct（Avdb 磁力候选）。"""

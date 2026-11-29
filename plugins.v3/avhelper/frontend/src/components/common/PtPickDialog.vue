@@ -160,7 +160,7 @@ function submit(torrent: PtTorrent): void {
               <span v-if="torrent.free" class="avh-tag avh-tag--free">{{ torrent.discountLabel || 'FREE' }}</span>
               <span v-if="torrent.spec" class="avh-tag">{{ torrent.spec }}</span>
               <span class="avh-pick__hint">
-                {{ torrent.size || '—' }} · ⬆{{ seedersOf(torrent) }}<template v-if="dateOf(torrent)"> · {{ dateOf(torrent) }}</template>
+                {{ torrent.size || '—' }}<template v-if="torrent.bt !== true"> · ⬆{{ seedersOf(torrent) }}</template><template v-if="dateOf(torrent)"> · {{ dateOf(torrent) }}</template>
               </span>
             </div>
           </div>

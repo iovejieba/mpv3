@@ -259,16 +259,24 @@ function discountClassOf(card: PtSquareCard): string {
 
 function subOf(card: PtSquareCard): string {
   const torrent = leadTorrent(card)
-  return String(torrent?.sub || torrent?.title || card.title || '')
+  const raw = String(torrent?.sub || torrent?.title || card.title || '').trim()
+  // RSS 采集行的「标题」常就是番号去连字符（SORA-660 → "SORA660"），原样显示等于复读；
+  // 这种行改显来源名（Avdb·RSS-Sync）。
+  const number = numberOf(card).replace(/[-\s]/g, '').toLowerCase()
+  if (!raw || raw.replace(/[-\s]/g, '').toLowerCase() === number) {
+    return String(torrent?.site || '')
+  }
+  return raw
 }
 
-function sizeOf(card: PtSquareCard): string {
-  return String(leadTorrent(card)?.size || '—')
-}
-
-function seedersOf(card: PtSquareCard): string {
-  const value = leadTorrent(card)?.seeders
-  return value === null || value === undefined ? '—' : String(value)
+/** 采集行没有做种数：卡片元信息行显示「采集时间 · 大小(有则带)」，不画 ⬆N。 */
+function metaOf(card: PtSquareCard): string {
+  const parts: string[] = []
+  const pubdate = String(leadTorrent(card)?.pubdate || '').trim()
+  if (pubdate) parts.push(pubdate)
+  const size = String(leadTorrent(card)?.size || '')
+  if (size && size !== '—') parts.push(size)
+  return parts.join(' · ') || '—'
 }
 
 // ---------- 下载（单资源直下 / 多条或已入库开选种弹层） ----------
@@ -518,7 +526,7 @@ watch(cards, list => {
             </div>
             <div class="avh-bt__sub" :title="subOf(card)">{{ subOf(card) }}</div>
             <div class="avh-bt__row">
-              <span class="avh-bt__spec">{{ sizeOf(card) }} · ⬆{{ seedersOf(card) }}</span>
+              <span class="avh-bt__spec">{{ metaOf(card) }}</span>
               <v-btn
                 class="avh-bt__dl"
                 variant="flat"

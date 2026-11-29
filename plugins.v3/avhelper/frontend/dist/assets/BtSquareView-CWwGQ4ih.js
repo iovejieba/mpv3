@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["./PtPickDialog-kYsmA-ZS.js","./__federation_fn_import-JrT3xvdd.js","./_plugin-vue_export-helper-pcqpp-6-.js","./PtPickDialog-BX8IFZCA.css"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["./PtPickDialog-BYzSUwxD.js","./__federation_fn_import-JrT3xvdd.js","./_plugin-vue_export-helper-pcqpp-6-.js","./PtPickDialog-GxYJHUu8.css"])))=>i.map(i=>d[i]);
 import { d as definePluginAsync, _ as __vitePreload } from './asyncComponent-alp3j8FM.js';
 import { importShared } from './__federation_fn_import-JrT3xvdd.js';
 import { B as BackToTop } from './BackToTop-Ci3Yc2oz.js';
@@ -8,16 +8,63 @@ import { P as PosterGridSkeleton } from './PosterGridSkeleton-C7hkBG4A.js';
 import { T as Thumb } from './Thumb-C4HFrb3I.js';
 import { q as queueMissingThumbs, f as filledThumbs } from './common-Dt36kS2U.js';
 import { p as pushBottomToast } from './bottomToast-BaSx_bbH.js';
-import { h as hostToast, u as unwrap, e as errorText } from './usePluginApi-BjaE5nzs.js';
-import { f as filterKey, s as squareCache, a as squareSites, b as squareFilter, l as loadWashMode, c as saveWashMode, d as submitPtDownload, r as rememberSquare, m as mergeSquareItems } from './ptSquareCache-bbn6aNG3.js';
+import { e as errorText, u as unwrap, h as hostToast } from './usePluginApi-BjaE5nzs.js';
+import { f as filterKey, l as loadWashMode, c as saveWashMode, r as rememberSquare, m as mergeSquareItems } from './ptSquareCache-bbn6aNG3.js';
 import { _ as _export_sfc } from './_plugin-vue_export-helper-pcqpp-6-.js';
+
+const {reactive,ref: ref$1} = await importShared('vue');
+const btFilter = reactive({
+  website: "",
+  kind: "all",
+  ai: false,
+  cnsub: false,
+  res4k: false,
+  free: false,
+  libFilter: "all",
+  keyword: ""
+});
+function btFilterKey(state = btFilter) {
+  const value = state || btFilter;
+  return filterKey({
+    site: value.website,
+    kind: value.kind,
+    ai: value.ai,
+    cnsub: value.cnsub,
+    res4k: value.res4k,
+    free: value.free,
+    libFilter: value.libFilter,
+    keyword: value.keyword
+  });
+}
+const btCache = reactive(/* @__PURE__ */ new Map());
+const btSites = ref$1([]);
+async function submitBtDownload(api, token, washMode = "") {
+  const ticket = String(token || "").trim();
+  if (!ticket) return { ok: false, message: "资源票据为空，请刷新列表后重试", data: {} };
+  const client = api;
+  if (!client || typeof client.post !== "function") {
+    return { ok: false, message: "宿主请求器不可用", data: {} };
+  }
+  let raw;
+  try {
+    raw = await client.post("plugin/bt-square/download", { token: ticket, washMode: washMode || "" });
+  } catch (err) {
+    return { ok: false, message: `提交下载失败：${errorText(err)}`, data: {} };
+  }
+  const payload = unwrap(raw) || {};
+  const data = payload && typeof payload === "object" ? payload : {};
+  if (data.success === false || data.ok === false) {
+    return { ok: false, message: String(data.message || "提交下载失败，请刷新列表后重试"), data };
+  }
+  return { ok: true, message: String(data.message || "已提交下载"), data };
+}
 
 const {defineComponent:_defineComponent} = await importShared('vue');
 
 const {renderList:_renderList,Fragment:_Fragment,openBlock:_openBlock,createElementBlock:_createElementBlock,toDisplayString:_toDisplayString,normalizeClass:_normalizeClass,createCommentVNode:_createCommentVNode,unref:_unref,createElementVNode:_createElementVNode,resolveComponent:_resolveComponent,withKeys:_withKeys,createVNode:_createVNode,createTextVNode:_createTextVNode,withCtx:_withCtx,createBlock:_createBlock,withModifiers:_withModifiers} = await importShared('vue');
 
-const _hoisted_1 = { class: "avh-pt" };
-const _hoisted_2 = { class: "avh-pt__toolbar" };
+const _hoisted_1 = { class: "avh-bt" };
+const _hoisted_2 = { class: "avh-bt__toolbar" };
 const _hoisted_3 = {
   key: 0,
   class: "avh-tabs"
@@ -25,66 +72,66 @@ const _hoisted_3 = {
 const _hoisted_4 = ["title", "onClick"];
 const _hoisted_5 = { class: "avh-tabs" };
 const _hoisted_6 = ["onClick"];
-const _hoisted_7 = { class: "avh-pt__pills" };
+const _hoisted_7 = { class: "avh-bt__pills" };
 const _hoisted_8 = ["onClick"];
 const _hoisted_9 = { class: "avh-tabs" };
 const _hoisted_10 = ["onClick"];
 const _hoisted_11 = {
   key: 1,
-  class: "avh-pt__hint"
+  class: "avh-bt__hint"
 };
-const _hoisted_12 = { class: "avh-pt__grid" };
+const _hoisted_12 = { class: "avh-bt__grid" };
 const _hoisted_13 = ["title", "onClick"];
-const _hoisted_14 = { class: "avh-pt__cover" };
-const _hoisted_15 = { class: "avh-pt__badges" };
-const _hoisted_16 = { class: "avh-pt__badge-group" };
+const _hoisted_14 = { class: "avh-bt__cover" };
+const _hoisted_15 = { class: "avh-bt__badges" };
+const _hoisted_16 = { class: "avh-bt__badge-group" };
 const _hoisted_17 = {
   key: 0,
-  class: "avh-pt__badge avh-pt__badge--cn"
+  class: "avh-bt__badge avh-bt__badge--cn"
 };
 const _hoisted_18 = {
   key: 1,
-  class: "avh-pt__badge avh-pt__badge--ai"
+  class: "avh-bt__badge avh-bt__badge--ai"
 };
 const _hoisted_19 = {
   key: 2,
-  class: "avh-pt__badge avh-pt__badge--4k"
+  class: "avh-bt__badge avh-bt__badge--4k"
 };
 const _hoisted_20 = {
   key: 3,
-  class: "avh-pt__badge avh-pt__badge--star"
+  class: "avh-bt__badge avh-bt__badge--star"
 };
-const _hoisted_21 = { class: "avh-pt__badge-group avh-pt__badge-group--state" };
+const _hoisted_21 = { class: "avh-bt__badge-group avh-bt__badge-group--state" };
 const _hoisted_22 = {
   key: 0,
-  class: "avh-pt__badge avh-pt__badge--up"
+  class: "avh-bt__badge avh-bt__badge--up"
 };
 const _hoisted_23 = {
   key: 0,
-  class: "avh-pt__badge avh-pt__badge--dlg"
+  class: "avh-bt__badge avh-bt__badge--dlg"
 };
 const _hoisted_24 = {
   key: 1,
-  class: "avh-pt__badge avh-pt__badge--dl"
+  class: "avh-bt__badge avh-bt__badge--dl"
 };
 const _hoisted_25 = {
   key: 2,
-  class: "avh-pt__badge avh-pt__badge--count"
+  class: "avh-bt__badge avh-bt__badge--count"
 };
-const _hoisted_26 = { class: "avh-pt__meta" };
-const _hoisted_27 = { class: "avh-pt__row avh-pt__row--num" };
-const _hoisted_28 = { class: "avh-pt__num" };
+const _hoisted_26 = { class: "avh-bt__meta" };
+const _hoisted_27 = { class: "avh-bt__row avh-bt__row--num" };
+const _hoisted_28 = { class: "avh-bt__num" };
 const _hoisted_29 = ["title"];
-const _hoisted_30 = { class: "avh-pt__row" };
-const _hoisted_31 = { class: "avh-pt__spec" };
-const _hoisted_32 = { class: "avh-pt__more" };
+const _hoisted_30 = { class: "avh-bt__row" };
+const _hoisted_31 = { class: "avh-bt__spec" };
+const _hoisted_32 = { class: "avh-bt__more" };
 const _hoisted_33 = {
   key: 1,
-  class: "avh-pt__hint"
+  class: "avh-bt__hint"
 };
 const {computed,ref,watch} = await importShared('vue');
 const _sfc_main = /* @__PURE__ */ _defineComponent({
-  __name: "PtSquareView",
+  __name: "BtSquareView",
   props: {
     store: {},
     pluginId: { default: "" },
@@ -93,7 +140,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
   },
   emits: ["openMovie", "refreshSide"],
   setup(__props, { emit: __emit }) {
-    const PtPickDialog = definePluginAsync(() => __vitePreload(() => import('./PtPickDialog-kYsmA-ZS.js'),true?__vite__mapDeps([0,1,2,3]):void 0,import.meta.url));
+    const PtPickDialog = definePluginAsync(() => __vitePreload(() => import('./PtPickDialog-BYzSUwxD.js'),true?__vite__mapDeps([0,1,2,3]):void 0,import.meta.url));
     const props = __props;
     const emit = __emit;
     const t = hostToast(props.toast);
@@ -111,94 +158,86 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
       { key: "ai", label: "AI破解" },
       { key: "cnsub", label: "中字" },
       { key: "res4k", label: "4K" },
-      { key: "free", label: "免费/促销" }
+      { key: "free", label: "免费" }
     ];
-    const key = computed(() => filterKey(squareFilter));
-    const entry = computed(() => squareCache.get(key.value) || null);
+    const key = computed(() => btFilterKey(btFilter));
+    const entry = computed(() => btCache.get(key.value) || null);
     const cards = computed(() => entry.value?.items || []);
     const error = computed(() => String(entry.value?.error || ""));
     const hasMore = computed(() => !!entry.value?.hasMore);
-    const sites = computed(() => squareSites.value);
-    const activeSite = computed(() => squareFilter.site || String(entry.value?.site || ""));
-    const keywordDraft = ref(String(squareFilter.keyword || ""));
+    const sites = computed(() => btSites.value);
+    const activeSite = computed(() => btFilter.website || "");
+    const keywordDraft = ref(String(btFilter.keyword || ""));
     const busy = ref(false);
     const loadingMore = ref(false);
     function pickSite(name) {
-      squareFilter.site = String(name || "");
+      btFilter.website = String(name || "");
     }
     function pickKind(value) {
-      squareFilter.kind = value;
+      btFilter.kind = value;
     }
     function pickLibFilter(value) {
-      squareFilter.libFilter = value;
+      btFilter.libFilter = value;
     }
     function tagOn(tag) {
-      return !!squareFilter[tag];
+      return !!btFilter[tag];
     }
     function toggleTag(tag) {
-      squareFilter[tag] = !squareFilter[tag];
+      btFilter[tag] = !btFilter[tag];
     }
     function applyKeyword() {
       const next = String(keywordDraft.value || "").trim();
-      if (next === squareFilter.keyword) {
+      if (next === btFilter.keyword) {
         void reload();
         return;
       }
-      squareFilter.keyword = next;
+      btFilter.keyword = next;
     }
     let seq = 0;
     function buildParams(page, fresh) {
       const params = { page };
-      if (squareFilter.site) params.site = squareFilter.site;
-      if (squareFilter.kind !== "all") params.kind = squareFilter.kind;
-      if (squareFilter.ai) params.ai = 1;
-      if (squareFilter.cnsub) params.cnsub = 1;
-      if (squareFilter.res4k) params.res4k = 1;
-      if (squareFilter.free) params.free = 1;
-      if (squareFilter.libFilter !== "all") params.libFilter = squareFilter.libFilter;
-      if (squareFilter.keyword) params.keyword = squareFilter.keyword;
+      if (btFilter.website) params.website = btFilter.website;
+      if (btFilter.kind !== "all") params.kind = btFilter.kind;
+      if (btFilter.ai) params.ai = 1;
+      if (btFilter.cnsub) params.cnsub = 1;
+      if (btFilter.res4k) params.res4k = 1;
+      if (btFilter.free) params.free = 1;
+      if (btFilter.libFilter !== "all") params.libFilter = btFilter.libFilter;
+      if (btFilter.keyword) params.keyword = btFilter.keyword;
       if (fresh) params.fresh = 1;
       return params;
     }
     async function fetchPage(page, fresh, append) {
       const client = props.api;
       if (!client || typeof client.get !== "function") {
-        squareCache.set(key.value, {
-          items: [],
-          page: 0,
-          hasMore: false,
-          cachedAt: "",
-          error: "宿主请求器不可用",
-          site: ""
-        });
+        btCache.set(key.value, { items: [], page: 0, hasMore: false, cachedAt: "", error: "宿主请求器不可用", website: "" });
         return;
       }
       const token = ++seq;
       if (append) loadingMore.value = true;
       else busy.value = true;
       try {
-        const raw = await client.get("plugin/pt-square", { params: buildParams(page, fresh) });
+        const raw = await client.get("plugin/bt-square", { params: buildParams(page, fresh) });
         if (token !== seq) return;
-        const payload = unwrap(raw) || {};
+        const payload = raw && typeof raw === "object" ? raw : {};
         if (payload.success === false) {
-          throw new Error(String(payload.message || "PT 广场读取失败"));
+          throw new Error(String(payload.message || "BT 广场读取失败"));
         }
         const items = Array.isArray(payload.items) ? payload.items : [];
-        if (Array.isArray(payload.sites)) squareSites.value = payload.sites;
-        const resolved = String(payload.site || "");
-        if (resolved && resolved !== squareFilter.site) squareFilter.site = resolved;
+        if (Array.isArray(payload.sites)) btSites.value = payload.sites;
+        const resolved = String(payload.website || "");
         const targetKey = key.value;
-        const previous = squareCache.get(targetKey);
+        const previous = btCache.get(targetKey);
         const merged = append && previous ? mergeSquareItems(previous.items, items) : items;
-        squareCache.set(targetKey, {
+        btCache.set(targetKey, {
           items: merged,
           page: Number(payload.page || page) || page,
           hasMore: !!payload.hasMore,
           cachedAt: String(payload.cachedAt || ""),
           error: "",
-          site: resolved
+          website: resolved
         });
-        if (fresh) t.success("列表已更新");
+        if (fresh) t?.success?.("列表已更新");
       } catch (err) {
         if (token !== seq) return;
         const message = errorText(err);
@@ -207,19 +246,19 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
           pushBottomToast("info", message);
           return;
         }
-        const previous = squareCache.get(key.value);
+        const previous = btCache.get(key.value);
         const kept = !!previous?.items.length;
         if (fresh || !kept) {
-          pushBottomToast("warning", "PT 广场读取失败");
+          pushBottomToast("warning", "BT 广场读取失败");
           pushBottomToast("info", message);
         }
-        squareCache.set(key.value, {
+        btCache.set(key.value, {
           items: previous?.items || [],
           page: previous?.page || 0,
           hasMore: previous?.hasMore || false,
           cachedAt: previous?.cachedAt || "",
           error: kept ? "" : message,
-          site: previous?.site || ""
+          website: previous?.website || ""
         });
       } finally {
         if (token === seq) {
@@ -265,18 +304,24 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
       return String(leadTorrent(card)?.discountLabel || "");
     }
     function discountClassOf(card) {
-      return discountOf(card).toUpperCase() === "FREE" ? "avh-pt__discount--free" : "avh-pt__discount--cut";
+      return discountOf(card).toUpperCase() === "FREE" ? "avh-bt__discount--free" : "avh-bt__discount--cut";
     }
     function subOf(card) {
       const torrent = leadTorrent(card);
-      return String(torrent?.sub || torrent?.title || card.title || "");
+      const raw = String(torrent?.sub || torrent?.title || card.title || "").trim();
+      const number = numberOf(card).replace(/[-\s]/g, "").toLowerCase();
+      if (!raw || raw.replace(/[-\s]/g, "").toLowerCase() === number) {
+        return String(torrent?.site || "");
+      }
+      return raw;
     }
-    function sizeOf(card) {
-      return String(leadTorrent(card)?.size || "—");
-    }
-    function seedersOf(card) {
-      const value = leadTorrent(card)?.seeders;
-      return value === null || value === void 0 ? "—" : String(value);
+    function metaOf(card) {
+      const parts = [];
+      const pubdate = String(leadTorrent(card)?.pubdate || "").trim();
+      if (pubdate) parts.push(pubdate);
+      const size = String(leadTorrent(card)?.size || "");
+      if (size && size !== "—") parts.push(size);
+      return parts.join(" · ") || "—";
     }
     const submitting = ref({});
     const submitted = ref(/* @__PURE__ */ new Set());
@@ -296,7 +341,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
       const torrent = leadTorrent(card);
       if (!number || !torrent || submitting.value[number] || submitted.value.has(number)) return;
       submitting.value = { ...submitting.value, [number]: true };
-      const res = await submitPtDownload(props.api, String(torrent.token || ""), "");
+      const res = await submitBtDownload(props.api, String(torrent.token || ""), "");
       const next = { ...submitting.value };
       delete next[number];
       submitting.value = next;
@@ -336,7 +381,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
       if (!token || pickRowState.value[token]) return;
       pickRowState.value = { ...pickRowState.value, [token]: "busy" };
       const mode = pickCard.value?.lib ? payload.washMode || washMode.value : "";
-      const res = await submitPtDownload(props.api, token, mode);
+      const res = await submitBtDownload(props.api, token, mode);
       if (!res.ok) {
         const next = { ...pickRowState.value };
         delete next[token];
@@ -360,7 +405,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
       rememberSquare(number, snapshot);
       const compact = number.replace(/[-\s]/g, "");
       if (compact && compact !== number) rememberSquare(compact, snapshot);
-      emit("openMovie", { number, id: "" });
+      openPick(card);
     }
     watch(key, () => ensure(), { immediate: true });
     watch(cards, (list) => {
@@ -379,12 +424,12 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
           sites.value.length ? (_openBlock(), _createElementBlock("div", _hoisted_3, [
             (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(sites.value, (site) => {
               return _openBlock(), _createElementBlock("button", {
-                key: site.name,
+                key: site.name || "_all",
                 type: "button",
                 class: _normalizeClass({ "avh-tabs__on": site.name === activeSite.value }),
                 title: site.adapterLabel || site.name,
                 onClick: ($event) => pickSite(site.name)
-              }, _toDisplayString(site.name), 11, _hoisted_4);
+              }, _toDisplayString(site.name || "全部"), 11, _hoisted_4);
             }), 128))
           ])) : _createCommentVNode("", true),
           _createElementVNode("div", _hoisted_5, [
@@ -392,7 +437,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
               return _createElementVNode("button", {
                 key: item.key,
                 type: "button",
-                class: _normalizeClass({ "avh-tabs__on": item.key === _unref(squareFilter).kind }),
+                class: _normalizeClass({ "avh-tabs__on": item.key === _unref(btFilter).kind }),
                 onClick: ($event) => pickKind(item.key)
               }, _toDisplayString(item.name), 11, _hoisted_6);
             }), 64))
@@ -402,7 +447,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
               return _createElementVNode("button", {
                 key: item.key,
                 type: "button",
-                class: _normalizeClass({ "avh-pt__pill--on": tagOn(item.key) }),
+                class: _normalizeClass({ "avh-bt__pill--on": tagOn(item.key) }),
                 onClick: ($event) => toggleTag(item.key)
               }, _toDisplayString(item.label), 11, _hoisted_8);
             }), 64))
@@ -412,16 +457,16 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
               return _createElementVNode("button", {
                 key: item.key,
                 type: "button",
-                class: _normalizeClass({ "avh-tabs__on": item.key === _unref(squareFilter).libFilter }),
+                class: _normalizeClass({ "avh-tabs__on": item.key === _unref(btFilter).libFilter }),
                 onClick: ($event) => pickLibFilter(item.key)
               }, _toDisplayString(item.name), 11, _hoisted_10);
             }), 64))
           ]),
-          _cache[3] || (_cache[3] = _createElementVNode("div", { class: "avh-pt__spacer" }, null, -1)),
+          _cache[3] || (_cache[3] = _createElementVNode("div", { class: "avh-bt__spacer" }, null, -1)),
           _createVNode(_component_v_text_field, {
             modelValue: keywordDraft.value,
             "onUpdate:modelValue": _cache[0] || (_cache[0] = ($event) => keywordDraft.value = $event),
-            class: "avh-pt__q",
+            class: "avh-bt__q",
             density: "compact",
             variant: "outlined",
             "hide-details": "",
@@ -430,7 +475,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
             autocomplete: "off",
             "prepend-inner-icon": "mdi-magnify",
             placeholder: "关键词",
-            "aria-label": "按站内关键词检索",
+            "aria-label": "按关键词检索",
             onKeydown: _withKeys(applyKeyword, ["enter"])
           }, null, 8, ["modelValue"]),
           cards.value.length ? (_openBlock(), _createElementBlock("span", _hoisted_11, _toDisplayString(cards.value.length) + " 部", 1)) : _createCommentVNode("", true),
@@ -448,7 +493,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
         ]),
         error.value ? (_openBlock(), _createBlock(ErrorState, {
           key: 0,
-          message: `PT 广场读取失败：${error.value}`,
+          message: `BT 广场读取失败：${error.value}`,
           retrying: busy.value,
           onRetry: reload
         }, null, 8, ["message", "retrying"])) : !entry.value ? (_openBlock(), _createBlock(PosterGridSkeleton, {
@@ -456,14 +501,14 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
           count: 12
         })) : !cards.value.length ? (_openBlock(), _createBlock(EmptyState, {
           key: 2,
-          text: "该站点暂无资源",
-          hint: "可切换分类、标签或站点后重试"
+          text: "该筛选下暂无资源",
+          hint: "可切换来源、分类或标签后重试"
         })) : (_openBlock(), _createElementBlock(_Fragment, { key: 3 }, [
           _createElementVNode("div", _hoisted_12, [
             (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(cards.value, (card) => {
               return _openBlock(), _createElementBlock("div", {
                 key: numberOf(card),
-                class: "avh-pt__card",
+                class: "avh-bt__card",
                 title: subOf(card),
                 onClick: ($event) => openCard(card)
               }, [
@@ -483,7 +528,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                     ]),
                     _createElementVNode("div", _hoisted_21, [
                       card.lib ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
-                        _cache[4] || (_cache[4] = _createElementVNode("span", { class: "avh-pt__badge avh-pt__badge--lib" }, "✔已入库", -1)),
+                        _cache[4] || (_cache[4] = _createElementVNode("span", { class: "avh-bt__badge avh-bt__badge--lib" }, "✔已入库", -1)),
                         upgradeOf(card) ? (_openBlock(), _createElementBlock("span", _hoisted_22, _toDisplayString(upgradeOf(card)), 1)) : _createCommentVNode("", true)
                       ], 64)) : (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
                         card.downloading ? (_openBlock(), _createElementBlock("span", _hoisted_23, "⏬下载中")) : card.downloaded ? (_openBlock(), _createElementBlock("span", _hoisted_24, "✔已下载")) : _createCommentVNode("", true)
@@ -497,17 +542,17 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                     _createElementVNode("b", _hoisted_28, _toDisplayString(numberOf(card)), 1),
                     discountOf(card) ? (_openBlock(), _createElementBlock("span", {
                       key: 0,
-                      class: _normalizeClass(["avh-pt__discount", discountClassOf(card)])
+                      class: _normalizeClass(["avh-bt__discount", discountClassOf(card)])
                     }, _toDisplayString(discountOf(card)), 3)) : _createCommentVNode("", true)
                   ]),
                   _createElementVNode("div", {
-                    class: "avh-pt__sub",
+                    class: "avh-bt__sub",
                     title: subOf(card)
                   }, _toDisplayString(subOf(card)), 9, _hoisted_29),
                   _createElementVNode("div", _hoisted_30, [
-                    _createElementVNode("span", _hoisted_31, _toDisplayString(sizeOf(card)) + " · ⬆" + _toDisplayString(seedersOf(card)), 1),
+                    _createElementVNode("span", _hoisted_31, _toDisplayString(metaOf(card)), 1),
                     _createVNode(_component_v_btn, {
-                      class: "avh-pt__dl",
+                      class: "avh-bt__dl",
                       variant: "flat",
                       color: "primary",
                       size: "x-small",
@@ -557,6 +602,6 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
   }
 });
 
-const PtSquareView = /* @__PURE__ */ _export_sfc(_sfc_main, [["__scopeId", "data-v-aa92780f"]]);
+const BtSquareView = /* @__PURE__ */ _export_sfc(_sfc_main, [["__scopeId", "data-v-ec813c91"]]);
 
-export { PtSquareView as default };
+export { BtSquareView as default };
