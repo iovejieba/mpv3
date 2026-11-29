@@ -25,22 +25,26 @@ const _hoisted_9 = {
 };
 const _hoisted_10 = {
   key: 2,
-  class: "avh-tag avh-tag--on"
+  class: "avh-tag avh-tag--ltx"
 };
 const _hoisted_11 = {
   key: 3,
-  class: "avh-tag avh-tag--4k"
+  class: "avh-tag avh-tag--on"
 };
 const _hoisted_12 = {
   key: 4,
-  class: "avh-tag avh-tag--free"
+  class: "avh-tag avh-tag--4k"
 };
 const _hoisted_13 = {
   key: 5,
+  class: "avh-tag avh-tag--free"
+};
+const _hoisted_14 = {
+  key: 6,
   class: "avh-tag"
 };
-const _hoisted_14 = { class: "avh-pick__hint" };
-const _hoisted_15 = {
+const _hoisted_15 = { class: "avh-pick__hint" };
+const _hoisted_16 = {
   key: 1,
   class: "avh-pick__hint"
 };
@@ -176,11 +180,12 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                         _createElementVNode("div", _hoisted_7, [
                           torrent.site ? (_openBlock(), _createElementBlock("span", _hoisted_8, _toDisplayString(torrent.site), 1)) : _createCommentVNode("", true),
                           torrent.aiUncensored ? (_openBlock(), _createElementBlock("span", _hoisted_9, "AI破解")) : _createCommentVNode("", true),
-                          torrent.cnsub ? (_openBlock(), _createElementBlock("span", _hoisted_10, "中字")) : _createCommentVNode("", true),
-                          is4k(torrent) ? (_openBlock(), _createElementBlock("span", _hoisted_11, "4K")) : _createCommentVNode("", true),
-                          torrent.free ? (_openBlock(), _createElementBlock("span", _hoisted_12, _toDisplayString(torrent.discountLabel || "FREE"), 1)) : _createCommentVNode("", true),
-                          torrent.spec ? (_openBlock(), _createElementBlock("span", _hoisted_13, _toDisplayString(torrent.spec), 1)) : _createCommentVNode("", true),
-                          _createElementVNode("span", _hoisted_14, [
+                          torrent.ltxModel ? (_openBlock(), _createElementBlock("span", _hoisted_10, "LTX")) : _createCommentVNode("", true),
+                          torrent.cnsub ? (_openBlock(), _createElementBlock("span", _hoisted_11, "中字")) : _createCommentVNode("", true),
+                          is4k(torrent) ? (_openBlock(), _createElementBlock("span", _hoisted_12, "4K")) : _createCommentVNode("", true),
+                          torrent.free ? (_openBlock(), _createElementBlock("span", _hoisted_13, _toDisplayString(torrent.discountLabel || "FREE"), 1)) : _createCommentVNode("", true),
+                          torrent.spec ? (_openBlock(), _createElementBlock("span", _hoisted_14, _toDisplayString(torrent.spec), 1)) : _createCommentVNode("", true),
+                          _createElementVNode("span", _hoisted_15, [
                             _createTextVNode(_toDisplayString(torrent.size || "—"), 1),
                             torrent.bt !== true ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
                               _createTextVNode(" · ⬆" + _toDisplayString(seedersOf(torrent)), 1)
@@ -206,7 +211,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                       }, 1032, ["loading", "disabled", "onClick"])
                     ]);
                   }), 128)),
-                  !torrents.value.length ? (_openBlock(), _createElementBlock("div", _hoisted_15, "该番号没有可用资源")) : _createCommentVNode("", true)
+                  !torrents.value.length ? (_openBlock(), _createElementBlock("div", _hoisted_16, "该番号没有可用资源")) : _createCommentVNode("", true)
                 ]),
                 _: 1
               })
@@ -220,6 +225,6 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
   }
 });
 
-const PtPickDialog = /* @__PURE__ */ _export_sfc(_sfc_main, [["__scopeId", "data-v-8825d0fe"]]);
+const PtPickDialog = /* @__PURE__ */ _export_sfc(_sfc_main, [["__scopeId", "data-v-611561a0"]]);
 
 export { PtPickDialog as default };

@@ -33,7 +33,7 @@ from app.sdk.logging import logger
 from . import avdb, emby, ptsquare, scoring
 from .projection import BoundedTTLCache
 
-PAGE_SIZE = 50                       # Avdb 服务端单页上限 100，取 50 张一屏刚好
+PAGE_SIZE = 100                      # Avdb 服务端单请求上限：与 PT 广场一屏的量级看齐（用户定的）
 
 # 封面走**插件自己的代理路由**（/bt-square/cover?tid=，匿名开放）而不是 /img：
 # imgproxy 只放行 https 图床，Avdb 是内网 http 服务，强改它的 SSRF 纪律不值当；
@@ -151,6 +151,8 @@ def candidate_from_article(row: Dict[str, Any], pref_sites: Optional[List[str]] 
     uncensored = scoring.detect_uncensored(f"{title} {tags_text}")
     ai_uncensored = (website.lower() == "ltx"
                      or scoring.detect_ai_uncensored(f"{title} {tags_text}"))
+    ltx_model = (website.lower() == "ltx"
+                 or scoring.detect_ltx_model(f"{title} {tags_text}"))
     if ai_uncensored:
         spec = f"{res or '未知'} / — / AI破解"
     else:
@@ -166,6 +168,7 @@ def candidate_from_article(row: Dict[str, Any], pref_sites: Optional[List[str]] 
         "cnsub": cnsub,
         "uncensored": uncensored,
         "aiUncensored": ai_uncensored,
+        "ltxModel": ltx_model,
         "discountLabel": "",
         "size": scoring.human_size(size_bytes) if size_bytes else "—",
         "seeders": 0,                      # 采集行没有做种数：按「未知」画，不淘汰
@@ -264,6 +267,7 @@ def square_payload(plugin: Any, *, website: str = "", kind: str = "all",
             f"Avdb·{site_key}", group["number"], "", "", cand)
         option = ptsquare._option(token, cand)
         option["bt"] = True                     # 选种弹层据此隐藏「⬆做种」（磁力行没有做种数）
+        option["ltxModel"] = bool(cand.get("ltxModel"))
         group["torrents"].append(option)
 
     for norm in order:
@@ -319,6 +323,7 @@ def square_payload(plugin: Any, *, website: str = "", kind: str = "all",
             "downloading": dl_state == "downloading",
             "cnsub": any(item["cnsub"] for item in flags),
             "aiUncensored": any(item["ai"] for item in flags),
+            "ltxModel": any(bool(item.get("ltxModel")) for item in options),
             "res4k": any(item["res4k"] for item in flags),
             "free": any(item["free"] for item in flags),
             "lib": ptsquare._lib_payload(lib_entry),

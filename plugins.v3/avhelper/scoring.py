@@ -57,6 +57,16 @@ def detect_ai_uncensored(title: str) -> bool:
     return bool(_AI_UNCENSORED_RE.search(title or ""))
 
 
+# LTX/LXT 模型的独立识别（1.0.2-beta.5）：AI 破解是泛标（含「ai破解」这类名字里没提模型的），
+# 「LTX」徽标要的是**点名特定模型**的那一批——三个字母必须带词边界，否则撞普通单词。
+_LTX_MODEL_RE = re.compile(r"(?<![A-Za-z0-9])(?:ltx|lxt)(?![A-Za-z0-9])", re.IGNORECASE)
+
+
+def detect_ltx_model(title: str) -> bool:
+    """从种名/标签判定是否点名 LTX/LXT 模型（比 `detect_ai_uncensored` 更具体一档）。"""
+    return bool(_LTX_MODEL_RE.search(title or ""))
+
+
 def detect_codec(title: str) -> str:
     """从种名判定编码，未知时返回空串。"""
     text = title or ""
@@ -186,6 +196,8 @@ def candidate_from_torrent(torrent: Any, pref_sites: Optional[List[str]] = None)
     ai_uncensored = (bool(_get(torrent, "ai_uncensored_hint", False))
                      or detect_ai_uncensored(labels_text)
                      or detect_ai_uncensored(title) or detect_ai_uncensored(description))
+    ltx_model = (detect_ltx_model(labels_text)
+                 or detect_ltx_model(title) or detect_ltx_model(description))
     try:
         seeders = int(_get(torrent, "seeders", 0) or 0)
     except (TypeError, ValueError):
@@ -207,6 +219,8 @@ def candidate_from_torrent(torrent: Any, pref_sites: Optional[List[str]] = None)
         "cnsub": cnsub,
         "uncensored": uncensored,
         "aiUncensored": ai_uncensored,
+        # 点名 LTX/LXT 模型（比 AI 破解更具体一档，前端「LTX」徽标用）
+        "ltxModel": ltx_model,
         # 促销展示文本（`FREE` / `50%` / `30%`）：站点适配层给就原样用，没有则空串
         "discountLabel": str(_get(torrent, "discount_label", "") or ""),
         "size": human_size(_get(torrent, "size", 0)),
@@ -264,6 +278,7 @@ def candidate_from_magnet(magnet: Dict[str, Any], pref_sites: Optional[List[str]
         "cnsub": bool(magnet.get("cnsub")) or detect_cnsub(title),
         "uncensored": uncensored,
         "aiUncensored": ai_uncensored,
+        "ltxModel": detect_ltx_model(title),
         "discountLabel": "",
         "size": human_size(size_mb * 1024 * 1024) if size_mb else "—",
         "seeders": int(magnet.get("seeders") or 0),
@@ -309,6 +324,7 @@ def candidate_from_avdb(row: Dict[str, Any], pref_sites: Optional[List[str]] = N
     uncensored = bool(row.get("uncensored") or row.get("uc")) or detect_uncensored(title)
     # Avdb 里的 LTX 破解站 `website="ltx"`/`section="LTX破解"`：AI 破解按来源认定，标题正则兜底
     ai_uncensored = website.lower() == "ltx" or detect_ai_uncensored(title)
+    ltx_model = website.lower() == "ltx" or detect_ltx_model(title)
     if ai_uncensored:
         spec = f"{res or '未知'} / — / AI破解"
     else:
@@ -324,6 +340,7 @@ def candidate_from_avdb(row: Dict[str, Any], pref_sites: Optional[List[str]] = N
         "cnsub": cnsub,
         "uncensored": uncensored,
         "aiUncensored": ai_uncensored,
+        "ltxModel": ltx_model,
         "discountLabel": "FREE" if row.get("free") else "",
         "size": human_size(row.get("size_bytes") or 0),
         "seeders": seeders,

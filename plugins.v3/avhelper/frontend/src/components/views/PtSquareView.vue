@@ -571,6 +571,7 @@ watch(cards, list => {
               <div class="avh-pt__badge-group">
                 <span v-if="card.cnsub" class="avh-pt__badge avh-pt__badge--cn">中字</span>
                 <span v-if="card.aiUncensored" class="avh-pt__badge avh-pt__badge--ai">AI破解</span>
+                <span v-if="card.ltxModel" class="avh-pt__badge avh-pt__badge--ltx">LTX</span>
                 <span v-if="card.res4k" class="avh-pt__badge avh-pt__badge--4k">4K</span>
                 <span v-if="actorFavorited(card)" class="avh-pt__badge avh-pt__badge--star">⭐</span>
               </div>
@@ -802,6 +803,11 @@ watch(cards, list => {
 .avh-pt__badge--ai {
   color: rgb(var(--v-theme-on-primary));
   background: rgba(var(--v-theme-primary), 0.9);
+}
+
+.avh-pt__badge--ltx {
+  color: rgb(var(--v-theme-on-info));
+  background: rgba(var(--v-theme-info), 0.9);
 }
 
 .avh-pt__badge--4k {

@@ -3,7 +3,7 @@
     "name": "AV 资源助手",
     "description": "JAV 榜单/演员/详情浏览，番号与演员订阅，PT 选种下载与通知（Vue 联邦界面，需要 MoviePilot ≥ 3.1.0）。仅供学习研究使用，请遵守当地法律法规。",
     "labels": "发现",
-    "version": "1.0.2-beta.4",
+    "version": "1.0.2-beta.5",
     "icon": "https://raw.githubusercontent.com/ssmengyan/MoviePilot-Plugins-AV/main/icons/avhelper.png",
     "author": "ssmengyan",
     "level": 1,
@@ -60,7 +60,8 @@
       "v1.0.2-beta.1": "1.0.2-beta.1：新增「BT 广场」栏（Avdb 最新采集入库）。Avdb 的 articles 采集表按番号聚合成卡片墙，与 PT 广场同一套骨架：来源（x1080x/ltx/…）与分类（有码/无码）页签、AI破解/中字/4K/免费标签位、库状态过滤、关键词检索；同番号多资源开选种弹层逐条直下（磁力候选走 download_direct，票据 30 分钟）。数据源 /articles/search 需要 Avdb 登录态，设置台「下载规则」Avdb 区新增账号/密码（明文落 rule kv，日志不回显；API 令牌只放行单番号查询，列表必须登录）；401 自动重登一次。封面图源补白名单（awsimgsrc.dmm.com / upload18.cc，实测免 Referer）。",
       "v1.0.2-beta.2": "1.0.2-beta.2：BT 广场数据源切到 Avdb 采集表并支持「登录令牌直连」。① /articles/search（最新采集入库，默认采集时间倒序，行自带 magnet/采集时间/emby_in_library）替换原 torrents 行来源，库状态过滤改为 Avdb 服务端参数；② 免账密：设置台新增「Avdb 登录令牌（JWT）」——粘一次长期有效（Avdb 的 JWT 无过期时间），密码只作没给令牌时的兜底自动登录（Avdb 默认单密码模式，账号可留空）；③ 中字/无码/AI 破解/分辨率在采集行没有结构化旗标，改走标题+标签正则（识别不出如实显示未知）。",
       "v1.0.2-beta.3": "1.0.2-beta.3：BT 广场点卡片改为直接开选种弹层，不再进 javdb 详情抽屉——BT 番号多为 javdb 没有的（RSS 素人/FC2），进抽屉必报「详情抓取失败/找不到番号」（实测 200GANA-3479）；选种弹层自洽于 Avdb（候选规格/大小/采集时间/直下）。现货快照仍登记，同一番号从搜索/榜单打开抽屉时现货区块照常可读。",
-      "v1.0.2-beta.4": "1.0.2-beta.4：BT 广场按磁力库数据现实重适配卡片。① 封面：每条采集行都有真图（Avdb /articles/{tid}/cover 实测全 200），新增匿名代理路由 /bt-square/cover?tid=（X-API-Key 留服务端，tid 只认纯数字，1 小时缓存），卡片封面不再依赖 javdb 元数据；② 卡片元信息行改「采集时间 · 大小(有则带)」，不再显示「大小 — · ⬆0」（磁力行没有做种数）；③ 副标题在标题只是番号变体时（RSS 行 SORA-660 → \"SORA660\"）改显来源名；④ 选种弹层的 BT 行隐藏 ⬆N（候选带 bt 标记），点卡片直接开选种弹层不进 javdb 详情抽屉（beta.3）。"
+      "v1.0.2-beta.4": "1.0.2-beta.4：BT 广场按磁力库数据现实重适配卡片。① 封面：每条采集行都有真图（Avdb /articles/{tid}/cover 实测全 200），新增匿名代理路由 /bt-square/cover?tid=（X-API-Key 留服务端，tid 只认纯数字，1 小时缓存），卡片封面不再依赖 javdb 元数据；② 卡片元信息行改「采集时间 · 大小(有则带)」，不再显示「大小 — · ⬆0」（磁力行没有做种数）；③ 副标题在标题只是番号变体时（RSS 行 SORA-660 → \"SORA660\"）改显来源名；④ 选种弹层的 BT 行隐藏 ⬆N（候选带 bt 标记），点卡片直接开选种弹层不进 javdb 详情抽屉（beta.3）。",
+      "v1.0.2-beta.5": "1.0.2-beta.5：① 新增「LTX」徽标（AI破解旁的特定模型标）：scoring 新增 detect_ltx_model（词边界正则点名 LTX/LXT，比 AI 破解更具体一档），四个候选构建器（PT 种子 / javdb 磁力 / Avdb torrents 行 / Avdb 采集行）统一透出 ltxModel，BT 广场与 PT 广场卡片、选种弹层三处并排显示（LTX 用 info 色，与泛 AI 破解的 primary 区分）；② BT 广场默认页量 50→100（Avdb 单请求上限，与 PT 广场一屏量级对齐）。"
     }
   }
 }

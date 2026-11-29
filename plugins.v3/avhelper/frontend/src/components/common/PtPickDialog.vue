@@ -155,6 +155,7 @@ function submit(torrent: PtTorrent): void {
             <div class="avh-pick__meta">
               <span v-if="torrent.site" class="avh-tag avh-tag--site">{{ torrent.site }}</span>
               <span v-if="torrent.aiUncensored" class="avh-tag avh-tag--ai">AI破解</span>
+              <span v-if="torrent.ltxModel" class="avh-tag avh-tag--ltx">LTX</span>
               <span v-if="torrent.cnsub" class="avh-tag avh-tag--on">中字</span>
               <span v-if="is4k(torrent)" class="avh-tag avh-tag--4k">4K</span>
               <span v-if="torrent.free" class="avh-tag avh-tag--free">{{ torrent.discountLabel || 'FREE' }}</span>
@@ -328,6 +329,12 @@ function submit(torrent: PtTorrent): void {
 .avh-tag--ai {
   border-color: rgba(var(--v-theme-primary), 0.55);
   background: rgba(var(--v-theme-primary), 0.24);
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.avh-tag--ltx {
+  border-color: rgba(var(--v-theme-info), 0.55);
+  background: rgba(var(--v-theme-info), 0.24);
   color: rgb(var(--v-theme-on-surface));
 }
 

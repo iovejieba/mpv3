@@ -66,6 +66,8 @@ export interface PtTorrent {
   cnsub?: boolean
   uncensored?: boolean
   aiUncensored?: boolean
+  /** 点名 LTX/LXT 模型（比 AI 破解更具体一档，徽标用）。 */
+  ltxModel?: boolean
   score?: number | null
   pass?: boolean
   pageUrl?: string
@@ -107,6 +109,8 @@ export interface PtSquareCard {
   downloading?: boolean
   cnsub?: boolean
   aiUncensored?: boolean
+  /** 卡片任一资源点名 LTX/LXT 模型（后端并集）。 */
+  ltxModel?: boolean
   res4k?: boolean
   free?: boolean
   lib?: PtLib | null
