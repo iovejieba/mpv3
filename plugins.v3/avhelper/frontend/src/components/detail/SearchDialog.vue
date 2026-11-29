@@ -10,7 +10,7 @@
  * | 弹窗标题先 `搜索「kw」`，结果回来后改成 `搜索「kw」 · n 部影片` / `… · n 部影片 / m 位演员` | 同一句话、同一个出现时机（标题由 `title` 计算属性驱动） |
  * | 正文加载态 `loadingHtml('正在搜索…')` | 同一个 `.avh-search__loading`、同一句文案 |
  * | 失败 `errHtml(r.message \|\| '搜索失败，请稍后重试', 'id="sRetry"')` + 那颗「重试」重跑 `doSearch(kw)` | `ErrorState` 同一句文案 + `@retry` 重跑同一次搜索 |
- * | 演员区：`<div class="hint">演员</div>` + `.actors` 网格（头像 + 艺名 + 中文名），点一下 `closeAll(); openActor(name)` | 同一句话、同一个网格（`common/ActorRow.vue`），点一下 `emit('openActor')` |
+ * | 演员区：`<div class="hint">演员</div>` + `.actors` 网格（头像 + 艺名 + 中文名），点一下 `closeAll(); openActor(name)` | 同一句话、同一个网格（`common/ActorRow.vue`，`:favorited` 与 `:alias` 由 `store` 派生），点一下 `emit('openActor')` |
  * | 影片区：`<div class="hint">影片</div>` + `.searchrow`（`mini` 封面、番号、`演员 · 日期 · 🧲 n` + 中字/破解/已入库 tag、标题截断 60 字、右侧「查看 ›」） | 同一字段、同一顺序、同一句「查看 ›」；点一下 `closeAll(); openMovie(num, id)` → `emit('openMovie')` |
  * | 没有影片时的兜底 `<div class="hint">没有匹配的影片</div>` | 同一句 |
  * | `preload(movies.map(x => x.thumb))`：把结果封面预热一遍 | 同（`new Image()` 预取，失败静默） |
@@ -26,17 +26,24 @@ import ErrorState from '../common/ErrorState.vue'
 import Thumb from '../common/Thumb.vue'
 import { errorText, type PluginApi } from '../../composables/usePluginApi'
 import type { FavActor } from '../../composables/storeTypes'
+import type { PluginStore } from '../../composables/usePluginStore'
 
 const props = withDefaults(
   defineProps<{
     /** 弹窗是否打开（壳控制；老实现是 `$('#modal').classList.add('on')`）。 */
     open?: boolean
+    /** 搜索关键词（props 声明式传入，适配 defineAsyncComponent 延迟挂载）。 */
+    keyword?: string
+    /** 搜索序号：同词重复搜索时由壳递增，配合 watch immediate 触发请求。 */
+    searchNonce?: number
     /** 本插件实例 id：给 `Thumb` 拼图片代理地址用。 */
     pluginId?: string
     /** 宿主请求器：`GET plugin/search?keyword=` 走它。 */
     api?: PluginApi | null
+    /** 数据台单一数据源：演员区的收藏态与备注从它读取（壳传入；缺失时按未收藏处理）。 */
+    store?: PluginStore
   }>(),
-  { open: false, pluginId: '', api: null },
+  { open: false, keyword: '', searchNonce: 0, pluginId: '', api: null },
 )
 
 const emit = defineEmits<{
@@ -66,7 +73,7 @@ interface SearchMovie {
 }
 
 /** 搜索关键词（老实现每次进函数时 `kw.trim()`）。 */
-const keyword = ref('')
+const activeKeyword = ref('')
 const loading = ref(false)
 /** 失败文案（老 `errHtml(r.message || '搜索失败，请稍后重试', …)`）。 */
 const error = ref('')
@@ -75,9 +82,27 @@ const actors = ref<FavActor[]>([])
 /** 有没有搜过（老实现靠 `#modalBody` 的内容判断；这里显式记一笔，好区分"没搜过"与"搜到 0 部"）。 */
 const searched = ref(false)
 
+/**
+ * 演员是否已收藏：按原名精确匹配 `store.favs`，与 `ActorsView.vue::findFav` 同一口径。
+ * 壳没有传入 store 时一律按未收藏处理，不阻断搜索结果的渲染。
+ */
+function isFavorited(name: string): boolean {
+  const target = String(name || '')
+  const list = props.store?.favs?.value
+  return !!target && Array.isArray(list) && list.some(item => String(item?.name || '') === target)
+}
+
+/** 演员备注：`store.aliases` 按原名查询；后端只回非空项，查不到就是没有备注。 */
+function aliasOf(name: string): string {
+  const key = String(name || '')
+  const map = props.store?.aliases?.value
+  if (!key || !map) return ''
+  return String(map[key] || '')
+}
+
 /** 老实现那句标题：先 `搜索「kw」`，结果回来再补计数。 */
 const title = computed(() => {
-  const head = `搜索「${keyword.value}」`
+  const head = `搜索「${activeKeyword.value}」`
   if (!searched.value) return head
   const actorPart = actors.value.length ? ` / ${actors.value.length} 位演员` : ''
   return `${head} · ${movies.value.length} 部影片${actorPart}`
@@ -108,7 +133,7 @@ function preload(list: SearchMovie[]): void {
 async function search(raw: string): Promise<void> {
   const kw = String(raw || '').trim()
   if (!kw) return
-  keyword.value = kw
+  activeKeyword.value = kw
   loading.value = true
   error.value = ''
   try {
@@ -154,16 +179,21 @@ function reset(): void {
 }
 
 watch(
-  () => props.open,
-  value => {
-    // 关掉时清空；打开时**不要**清（壳紧接着就调 `search()`，清了会把它的结果抹掉）。
-    if (!value) reset()
+  () => [props.open, props.keyword, props.searchNonce] as const,
+  ([isOpen, kw]) => {
+    if (!isOpen) {
+      reset()
+      return
+    }
+    const target = String(kw || '').trim()
+    if (target) void search(target)
   },
+  { immediate: true },
 )
 
 /** 错误态「重试」：老 `#sRetry` → `doSearch(kw)`。 */
 function retry(): void {
-  void search(keyword.value)
+  void search(activeKeyword.value)
 }
 
 function pickMovie(movie: SearchMovie): void {
@@ -208,6 +238,8 @@ defineExpose({ search })
                 :zh="actor.zh || ''"
                 :avatar="actor.avatar || ''"
                 :plugin-id="pluginId"
+                :favorited="isFavorited(String(actor.name || ''))"
+                :alias="aliasOf(String(actor.name || ''))"
                 @select="pickActor"
               />
             </div>

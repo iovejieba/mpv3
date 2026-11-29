@@ -6,174 +6,133 @@
  * `enabled` / `proxy` / `javdb_bin` / `data_root` 只能在设置台里改 —— 这一栏是它们唯一的入口。
  * 数据归属：宿主配置，点「保存修改」时走 `emit('save', config)`。
  */
-import { computed, onMounted, ref, watch } from 'vue'
-import { hostToast, unwrap, type PluginApi } from '../../composables/usePluginApi'
-import type { HostConfigDraft, RuleState } from '../../composables/settingsModel'
+import { computed, onMounted, ref } from 'vue'
+import { createJavdbAuthChecker } from '../../composables/javdbAuth'
+import { createJavdbVersionChecker } from '../../composables/javdbVersion'
+import { epochSecondsToMs, formatMoment, type HostConfigDraft } from '../../composables/settingsModel'
+import { errorText, hostToast, unwrap, type PluginApi } from '../../composables/usePluginApi'
 
-const props = defineProps<{
-  config: HostConfigDraft
-  enabledKnown: boolean
-  /** 宿主请求器（壳已补插件 id）：javdb-cli 版本检测/升级用它；拿不到就整段隐藏。 */
-  api?: PluginApi | null
-  toast?: unknown
-  /** 规则草稿（JavDB 登录账密的回显与落库都走 rule kv）。 */
-  rule?: RuleState | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    config: HostConfigDraft
+    enabledKnown: boolean
+    api?: PluginApi | null
+    toast?: unknown
+  }>(),
+  { api: null },
+)
 
 const emit = defineEmits<{
   /** 打补丁到宿主配置草稿（只传改动的字段）。 */
   (event: 'patch', patch: Partial<HostConfigDraft>): void
-  /** 打补丁到规则草稿（JavDB 登录账密落 rule kv 用）。 */
-  (event: 'patch-rule', patch: Record<string, unknown>): void
 }>()
 
-function patchRule(key: string, value: unknown): void {
-  emit('patch-rule', { [key]: value })
-}
-
-function patch<K extends keyof HostConfigDraft>(key: K, value: HostConfigDraft[K]): void {
-  emit('patch', { [key]: value } as Partial<HostConfigDraft>)
-}
-
-// ------------------------------------------------ javdb-cli 版本（检测更新 → 用户决定）
-
-interface JavdbVersionInfo {
-  installed?: string
-  pinned?: string
-  floor?: string
-  latest?: string | null
-  checkReason?: string
-  checkedAt?: string
-  managed?: boolean
-  ready?: boolean
-  /** 登录态（后端 auth check 的退出码口径；结构以实测为准，界面只依赖 ok/message）。 */
-  auth?: { ok?: boolean; message?: string }
-  hasCredentials?: boolean
-}
-
-const versionInfo = ref<JavdbVersionInfo | null>(null)
-const versionLoading = ref(false)
-const versionError = ref('')
-const upgrading = ref(false)
 const t = hostToast(props.toast as any)
+const { checking: authChecking, state: authState, check: checkAuth } = createJavdbAuthChecker(
+  () => props.api,
+  t,
+)
+const { state: versionState, upgrading, refresh: refreshVersion, upgrade } =
+  createJavdbVersionChecker(() => props.api, t)
 
-async function getJson(path: string): Promise<any> {
-  const api = props.api
-  if (!api || typeof api.get !== 'function') throw new Error('宿主 api 不可用')
-  const payload: any = unwrap<any>(await api.get(path))
-  if (payload && typeof payload === 'object' && payload.success === false) {
-    throw new Error(String(payload.message || '接口返回失败'))
-  }
-  return payload
-}
-
-async function postJson(path: string, body: Record<string, unknown>): Promise<any> {
-  const api = props.api
-  if (!api || typeof api.post !== 'function') throw new Error('宿主 api 不可用')
-  const payload: any = unwrap<any>(await api.post(path, body))
-  if (payload && typeof payload === 'object' && payload.success === false) {
-    throw new Error(String(payload.message || '接口返回失败'))
-  }
-  return payload
-}
-
-/** 逐段数值比较：installed < latest 才算「有新版」（0.9.0 在手时上游 0.8.4 不提示）。 */
-function versionLt(a: string, b: string): boolean {
-  const pa = String(a).split('.').map(Number)
-  const pb = String(b).split('.').map(Number)
-  const width = Math.max(pa.length, pb.length)
-  for (let index = 0; index < width; index++) {
-    const left = pa[index] || 0
-    const right = pb[index] || 0
-    if (left !== right) return left < right
-  }
-  return false
-}
-
-const outdated = computed(() => {
-  const info = versionInfo.value
-  if (!info?.installed || !info?.latest) return false
-  return versionLt(info.installed, info.latest)
+/** 版本 chip：装的就是推荐版 → 绿「最新」；有上游新版 → 橙「有新版」；其余灰显实际版本。 */
+const versionChipText = computed(() => {
+  const v = versionState.value
+  if (!v.loaded) return '未检测'
+  if (v.latest && v.installed && v.latest !== v.installed) return '有新版本'
+  if (v.installed && v.recommended && v.installed === v.recommended) return '最新'
+  return v.installed || '未安装'
 })
 
-async function loadVersion(force = false): Promise<void> {
-  versionLoading.value = true
-  versionError.value = ''
-  try {
-    versionInfo.value = await getJson(`plugin/javdb/version${force ? '?force=1' : ''}`)
-  } catch (error) {
-    versionError.value = error instanceof Error ? error.message : String(error)
-  } finally {
-    versionLoading.value = false
-  }
-}
-
-async function upgrade(): Promise<void> {
-  const target = versionInfo.value?.latest || versionInfo.value?.pinned || ''
-  if (!target) return
-  upgrading.value = true
-  try {
-    const payload = await postJson('plugin/javdb/upgrade', { version: target })
-    if (payload?.success) {
-      t.success(String(payload.message || `已升级到 ${target}`))
-    } else {
-      t.error(String(payload.message || '升级失败'))
-    }
-    loadVersion(true)
-  } catch (error) {
-    t.error(error instanceof Error ? error.message : String(error))
-  } finally {
-    upgrading.value = false
-  }
-}
-
-onMounted(() => {
-  if (props.api) loadVersion(false)
+const versionDetailText = computed(() => {
+  const v = versionState.value
+  if (!v.loaded) return ''
+  const parts = [`已装 ${v.installed || '未知'}`, `推荐 ${v.recommended}`, `下限 ${v.minVersion}`]
+  if (v.latest) parts.push(`上游 ${v.latest}`)
+  if (!v.managed) parts.push('手工路径：插件不代升级')
+  return parts.join(' · ')
 })
 
-// ------------------------------------------------ JavDB 登录（面板账密代登）
+/* ---------- 账密代登（1.0.1-beta.1 合并旧线） ---------- */
 
-/** 账密输入的暂存值（回显 rule 草稿；点「登录」直接用当前输入，不等「保存修改」）。 */
-const authUser = ref('')
-const authPass = ref('')
-const authPrefilled = ref(false)
+const loginUser = ref('')
+const loginPass = ref('')
 const loggingIn = ref(false)
 
-/** rule 草稿异步到位后回填一次（用户改过输入就不覆盖）。 */
-watch(() => props.rule, (rule) => {
-  if (!rule || authPrefilled.value) return
-  authUser.value = String(rule.javdbUser || '')
-  authPass.value = String(rule.javdbPass || '')
-  authPrefilled.value = true
-}, { immediate: true, deep: false })
-
-const authOk = computed(() => versionInfo.value?.auth?.ok === true)
-const authMessage = computed(() => String(versionInfo.value?.auth?.message || ''))
-
 async function login(): Promise<void> {
-  const username = authUser.value.trim()
-  const password = authPass.value
-  if (!username || !password) {
-    t.error('账号或密码为空')
+  if (loggingIn.value) return
+  const client = props.api
+  if (!client || typeof client.post !== 'function') {
+    t.warning?.('宿主 api 不可用')
+    return
+  }
+  if (!loginUser.value.trim() || !loginPass.value) {
+    t.warning?.('先填账号和密码')
     return
   }
   loggingIn.value = true
   try {
-    const payload = await postJson('plugin/javdb/login', { username, password })
-    if (payload?.success) {
-      t.success(String(payload.message || '登录成功'))
-      // 账密落 rule 草稿（点顶条「保存修改」后进 kv，token 过期时可一键重登）
-      patchRule('javdbUser', username)
-      patchRule('javdbPass', password)
-    } else {
-      t.error(String(payload.message || '登录失败'))
+    const res: any = await client.post('plugin/javdb/login', {
+      username: loginUser.value.trim(),
+      password: loginPass.value,
+    })
+    const payload = unwrap<any>(res) || {}
+    if (payload.success === false) {
+      t.warning?.(String(payload.message || '登录失败'))
+      return
     }
-    loadVersion(true)
-  } catch (error) {
-    t.error(error instanceof Error ? error.message : String(error))
+    t.success?.(String(payload.message || '登录成功'))
+    loginPass.value = ''
+    // 登录态与版本状态都可能有变：实测刷新一遍
+    void checkAuth(true)
+    void refreshVersion()
+  } catch (err) {
+    t.warning?.(`登录失败：${errorText(err)}`)
   } finally {
     loggingIn.value = false
   }
+}
+
+/**
+ * 登录态 chip 的颜色：Vuetify 只认主题色名，`default` 不是合法值（会渲染成未定义配色），
+ * 未检测时不传 color，由组件自己的默认外观兜底。
+ */
+const authChipColor = computed(() => {
+  if (authState.value.status === 'valid') return 'success'
+  if (authState.value.status === 'error') return 'error'
+  if (authState.value.status === 'invalid' || authState.value.status === 'unavailable') return 'warning'
+  return undefined
+})
+
+const authChipText = computed(() => {
+  switch (authState.value.status) {
+    case 'valid':
+      return '已登录'
+    case 'invalid':
+      return '未登录 / 已失效'
+    case 'unavailable':
+      return '未就绪'
+    case 'error':
+      return '检测失败'
+    default:
+      return '未检测'
+  }
+})
+
+const authTimeText = computed(() => {
+  const ms = epochSecondsToMs(authState.value.checkedAt)
+  return ms ? formatMoment(ms) : ''
+})
+
+onMounted(() => {
+  if (props.api && typeof props.api.get === 'function') {
+    void checkAuth(false)
+    void refreshVersion()
+  }
+})
+
+function patch<K extends keyof HostConfigDraft>(key: K, value: HostConfigDraft[K]): void {
+  emit('patch', { [key]: value } as Partial<HostConfigDraft>)
 }
 </script>
 
@@ -184,7 +143,6 @@ async function login(): Promise<void> {
         <v-icon icon="mdi-cog-outline" color="primary" />
       </template>
       <v-card-title>常规</v-card-title>
-      <v-card-subtitle>插件开关、代理与路径 · 属于宿主插件配置</v-card-subtitle>
     </v-card-item>
 
     <v-card-text>
@@ -197,18 +155,15 @@ async function login(): Promise<void> {
         class="mb-2"
         @update:model-value="(value: any) => patch('enabled', value === true)"
       />
-      <p v-if="!props.enabledKnown" class="text-caption text-medium-emphasis mb-4">
-        拿不到当前开关状态（<code>/bootstrap</code> 未返回 <code>enabled</code>），保存前请确认。
-      </p>
       <p class="text-caption text-medium-emphasis mb-4">
-        关闭后定时订阅检查与「运行一次」都不执行，界面仍可浏览。
+        关闭后定时与手动订阅检查均不执行，界面仍可正常浏览。
       </p>
 
       <v-text-field
         :model-value="props.config.proxy"
         label="javdb 代理地址"
         placeholder="http://host:port"
-        hint="javdb 子进程与站点请求走这个代理；站点自己开了代理时按站点配置走。留空 = 直连。"
+        hint="留空直连"
         persistent-hint
         variant="outlined"
         density="comfortable"
@@ -221,7 +176,7 @@ async function login(): Promise<void> {
         :model-value="props.config.javdb_bin"
         label="javdb 路径"
         placeholder="留空 = 自动下载 / 自动查找"
-        hint="发现层依赖 javdb-cli 单文件二进制。留空时插件启动后自动下一份到数据目录；网络不通就手工放一份再填这里。"
+        hint="留空自动查找"
         persistent-hint
         variant="outlined"
         density="comfortable"
@@ -234,7 +189,7 @@ async function login(): Promise<void> {
         :model-value="props.config.data_root"
         label="数据目录"
         placeholder="留空 = MP 插件数据目录（/config/plugins/AVHelper）"
-        hint="SQLite 台账、JSON 缓存与图片缓存同根。改这里等于换一套数据，旧数据不会自动搬过去。"
+        hint="留空使用默认插件目录"
         persistent-hint
         variant="outlined"
         density="comfortable"
@@ -242,95 +197,100 @@ async function login(): Promise<void> {
         @update:model-value="(value: any) => patch('data_root', value ?? '')"
       />
 
-      <!-- javdb-cli 版本：检测上游 → 用户决定是否升级（绝不静默换版） -->
-      <v-divider class="mb-4" />
-      <div class="d-flex align-center mb-1">
-        <div class="text-caption text-medium-emphasis">javdb-cli 版本</div>
-        <v-spacer />
-        <v-btn
-          size="small"
-          variant="text"
-          :loading="versionLoading"
-          @click="loadVersion(true)"
-        >重新检测</v-btn>
-      </div>
-      <div v-if="versionError" class="text-caption text-error mb-2">
-        检测失败：{{ versionError }}
-      </div>
-      <div v-else-if="versionInfo" class="text-body-2 mb-1">
-        <template v-if="versionInfo.installed">已装 <b>{{ versionInfo.installed }}</b></template>
-        <template v-else-if="versionInfo.ready">已就位（版本未知）</template>
-        <template v-else>未就绪</template>
-        <template v-if="versionInfo.latest">
-          · 上游最新 <b>{{ versionInfo.latest }}</b>
-          <span class="text-caption text-medium-emphasis">（检测于 {{ versionInfo.checkedAt || '—' }}）</span>
-        </template>
-        <span v-else-if="versionInfo.checkReason" class="text-caption text-medium-emphasis">
-          · 上游检测失败：{{ versionInfo.checkReason }}
-        </span>
-      </div>
-      <v-alert
-        v-if="outdated && versionInfo?.managed"
-        type="info" variant="tonal" density="compact" class="mb-2"
-      >
-        上游有新版本 {{ versionInfo?.latest }}（当前 {{ versionInfo?.installed }}）。
-        <v-btn
-          size="x-small" variant="outlined" color="primary" class="ml-2"
-          :loading="upgrading"
-          @click="upgrade"
-        >升级到 {{ versionInfo?.latest }}</v-btn>
-      </v-alert>
-      <p
-        v-else-if="outdated && versionInfo?.managed === false"
-        class="text-caption text-medium-emphasis mb-2"
-      >
-        上游有新版本 {{ versionInfo?.latest }}，但 javdb 路径是手工指定的——插件不代劳，请自行更换。
-      </p>
-      <p class="text-caption text-medium-emphasis">
-        版本低于插件下限（{{ versionInfo?.floor || '' }}）时启动会自动升级，无需手动操作。
-      </p>
+      <v-divider class="my-4" />
 
-      <!-- JavDB 登录：榜单/搜索需要有效账号 token（2026-11 服务端收紧），账密代登收进面板 -->
-      <v-divider class="mb-4" />
-      <div class="d-flex align-center mb-1">
-        <div class="text-caption text-medium-emphasis">JavDB 登录</div>
-      </div>
-      <p class="text-caption text-medium-emphasis mb-2">
-        <template v-if="authOk">✓ 登录态有效。榜单与搜索依赖它；token 过期时在这里一键重登。</template>
-        <template v-else>
-          榜单/搜索需要有效的 JavDB 账号 token{{ authMessage ? `（当前：${authMessage}）` : '' }}——
-          填入账密点「登录」即可，无需进容器敲命令。
-        </template>
-      </p>
-      <div class="d-flex align-center mb-2">
-        <v-text-field
-          v-model="authUser"
-          label="JavDB 账号"
-          density="comfortable"
+      <div class="avh-auth">
+        <div class="avh-auth__main">
+          <div class="avh-auth__head">
+            <span class="text-subtitle-2">JavDB 登录态</span>
+            <v-chip :color="authChipColor" variant="tonal" size="x-small" label>
+              {{ authChipText }}
+            </v-chip>
+            <span v-if="authTimeText" class="text-caption text-medium-emphasis">
+              检测于 {{ authTimeText }}
+            </span>
+          </div>
+          <div class="text-caption text-medium-emphasis mt-1">
+            {{ authState.message }}
+          </div>
+        </div>
+        <v-btn
           variant="outlined"
+          size="small"
+          prepend-icon="mdi-shield-check-outline"
+          :loading="authChecking"
+          @click="checkAuth(true)"
+        >检测登录态</v-btn>
+      </div>
+
+      <!-- 账密代登（1.0.1-beta.1 合并旧线）：账密经 /javdb/login 落 rule kv，日志不回显 -->
+      <div class="avh-login mt-3">
+        <v-text-field
+          v-model="loginUser"
+          label="JavDB 账号"
+          variant="outlined"
+          density="comfortable"
           hide-details
-          class="mr-2"
+          autocomplete="off"
+          class="avh-login__field"
         />
         <v-text-field
-          v-model="authPass"
+          v-model="loginPass"
           label="密码"
           type="password"
-          density="comfortable"
           variant="outlined"
+          density="comfortable"
           hide-details
-          class="mr-2"
+          autocomplete="new-password"
+          class="avh-login__field"
         />
         <v-btn
           color="primary"
-          variant="outlined"
+          variant="flat"
+          size="small"
+          prepend-icon="mdi-login-variant"
           :loading="loggingIn"
           @click="login"
         >登录</v-btn>
       </div>
-      <p class="text-caption text-medium-emphasis">
-        账密以明文存在插件配置里（与 Emby token 同级，仅内网使用时建议接受）；登录后
-        token 由 javdb-cli 自己保管，插件日志永不回显账密。
+      <p class="text-caption text-medium-emphasis mt-1">
+        账密仅存于插件本地（与 Emby token 同级），登录走已配置的代理；登录失效时点一下即可重登，不用再进容器敲命令。
       </p>
+
+      <v-divider class="my-4" />
+
+      <!-- javdb-cli 版本（1.0.1-beta.1 合并旧线）：下限自动升级 / 上游 latest 一次性提醒 / 手动升级 -->
+      <div class="avh-auth">
+        <div class="avh-auth__main">
+          <div class="avh-auth__head">
+            <span class="text-subtitle-2">javdb-cli 版本</span>
+            <v-chip variant="tonal" size="x-small" label>{{ versionChipText }}</v-chip>
+          </div>
+          <div class="text-caption text-medium-emphasis mt-1">
+            {{ versionDetailText }}
+          </div>
+        </div>
+        <v-btn
+          variant="outlined"
+          size="small"
+          prepend-icon="mdi-arrow-up-bold-circle-outline"
+          :disabled="!versionState.managed || !versionState.ready"
+          :loading="upgrading"
+          @click="upgrade()"
+        >升级</v-btn>
+      </div>
+
+      <v-alert
+        v-if="authState.status === 'invalid'"
+        type="warning"
+        variant="tonal"
+        density="compact"
+        class="text-caption mt-3"
+      >
+        JavDB 登录态已失效，榜单、搜索与选种会返回鉴权错误。请在容器内执行
+        <code>javdb auth login</code> 完成登录后再点击「检测登录态」。
+        <div v-if="authState.detail" class="mt-1 text-medium-emphasis">{{ authState.detail }}</div>
+      </v-alert>
     </v-card-text>
   </v-card>
 </template>
@@ -338,5 +298,37 @@ async function login(): Promise<void> {
 <style scoped>
 .avh-panel {
   margin-bottom: 12px;
+}
+
+.avh-auth {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.avh-auth__main {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.avh-auth__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 账密代登：两个输入框 + 登录按钮一行排开，窄屏换行 */
+.avh-login {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.avh-login__field {
+  flex: 1 1 180px;
+  min-width: 0;
 }
 </style>

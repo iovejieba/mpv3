@@ -100,6 +100,11 @@ const emit = defineEmits<{
   (event: 'cancel', payload: { taskId: string }): void
   /** 点「📌 订阅该影片」：由任务页去建一条番号订阅（组件自己不碰 store）。 */
   (event: 'subscribe', payload: { taskId: string }): void
+  /**
+   * 点卡片头的小封面或番号：打开影片详情抽屉。
+   * 载荷与发现榜单、演员作品史同一个形状，壳统一接成 `DetailDrawer`。
+   */
+  (event: 'openMovie', payload: { number: string; id: string }): void
 }>()
 
 /**
@@ -120,6 +125,17 @@ const pending = ref<Record<string, boolean>>({})
 const cands = computed<Candidate[]>(() => (Array.isArray(props.task.cands) ? props.task.cands : []))
 const passedCount = computed(() => cands.value.filter(item => item.pass !== false).length)
 const taskId = computed(() => String(props.task.id ?? ''))
+
+/**
+ * 点卡片头的小封面或番号：把番号交给壳打开影片详情抽屉。
+ *
+ * 番号为空时（后端没有给出）不发事件，避免壳收到一个空载荷。
+ */
+function openMovie(): void {
+  const number = String(props.task?.number || '')
+  if (!number) return
+  emit('openMovie', { number, id: '' })
+}
 
 /**
  * PT 候选 → [BT 兜底说明行] → BT 候选（老实现 `pt.map(...) + btNote + bt.map(...)` 的同一顺序）。
@@ -148,16 +164,21 @@ function isPass(cand: Candidate): boolean {
 }
 
 /**
- * 「标记」列的标签（列合并后由 `中字`/`破解`/`免费`/`优先站` 四类拼成）。
+ * 「标记」列的标签（列合并后由 `中字`/`破解`/`AI破解`/`免费`/`优先站` 拼成）。
  *
- * 顺序固定：中字 → 破解 → 免费 → 优先站。**只返回存在的标签**：老实现「中字」列
+ * 顺序固定：中字 → 破解（AI破解 优先）→ 免费 → 优先站。**只返回存在的标签**：老实现「中字」列
  * 每行都画「有/无」、「破解」列每行都画「破解/—」，两个占位符吃掉两列宽度却没有信息量。
- * 四个都没有时返回空数组，由模板画一个弱化的 `—`（沿用 `.avh-cand__hint` 的观感）。
+ * 全无标签时返回空数组，由模板画一个弱化的 `—`（沿用 `.avh-cand__hint` 的观感）。
+ *
+ * `AI破解`（方案 §4.2）与普通 `破解` 互斥：`aiUncensored` 为真时只画前者，
+ * 两者都真时也只画 `AI破解`，避免同一件事在同一行出现两次。
  */
 function marks(cand: Candidate): Array<{ text: string; cls: string }> {
   const out: Array<{ text: string; cls: string }> = []
   if (cand.cnsub) out.push({ text: '中字', cls: 'avh-tag--on' })
-  if (cand.uncensored) out.push({ text: '破解', cls: 'avh-tag--uc' })
+  /* `aiUncensored` 是读侧投影新增的字段（`storeTypes.Candidate` 未登记），按字典读取 */
+  if ((cand as Record<string, any>).aiUncensored) out.push({ text: 'AI破解', cls: 'avh-tag--ai' })
+  else if (cand.uncensored) out.push({ text: '破解', cls: 'avh-tag--uc' })
   if (cand.free) out.push({ text: '免费', cls: 'avh-tag--free' })
   if (cand.pref) out.push({ text: '优先站', cls: 'avh-tag--pref' })
   return out
@@ -367,15 +388,18 @@ const poster = computed(() => {
 <template>
   <div class="avh-cand">
     <div class="avh-cand__head">
+      <!-- 小封面与番号可点：打开影片详情抽屉（悬停走主色，见下方样式） -->
       <Thumb
-        class="avh-cand__poster"
+        class="avh-cand__poster avh-cand__open"
         variant="tposter"
         :src="poster"
         alt="无图"
         :plugin-id="pluginId"
+        title="打开影片详情"
+        @click="openMovie"
       />
       <div>
-        <div class="avh-cand__no">{{ task.number || '' }}</div>
+        <div class="avh-cand__no avh-cand__open" title="打开影片详情" @click="openMovie">{{ task.number || '' }}</div>
         <div class="avh-cand__hint avh-cand__origin">
           {{ origin }} · 搜到 {{ cands.length }} · 合格 {{ passedCount }}
         </div>
@@ -405,7 +429,7 @@ const poster = computed(() => {
         :disabled="subscribeState === 'done'"
         :loading="subscribing"
         title="等这部片有资源时自动下载（订阅检查会盯它）"
-        @click="onSubscribe"
+        @click.stop="onSubscribe"
       >{{ subscribeState === 'done' ? '已订阅' : '📌 订阅该影片' }}</v-btn>
       <!-- 老 `data-cancel` 那颗 .danger 按钮：只有任务页传 cancelable 才画 -->
       <v-btn
@@ -416,7 +440,7 @@ const poster = computed(() => {
         color="error"
         :loading="canceling"
         title="不再等这部片：从待确认里移除（想找回就重新搜一次）"
-        @click="onCancel"
+        @click.stop="onCancel"
       >取消任务</v-btn>
     </div>
 
@@ -500,7 +524,7 @@ const poster = computed(() => {
                   variant="outlined"
                   size="small"
                   :loading="!!pending[siteKey(row.cand)]"
-                  @click="onDownload(row.cand)"
+                  @click.stop="onDownload(row.cand)"
                 >下载</v-btn>
                 <v-btn
                   v-else
@@ -509,7 +533,7 @@ const poster = computed(() => {
                   size="small"
                   :title="row.cand.breakdown || ''"
                   :loading="!!pending[siteKey(row.cand)]"
-                  @click="onDownload(row.cand)"
+                  @click.stop="onDownload(row.cand)"
                 >仍要下载</v-btn>
               </td>
             </tr>
@@ -547,7 +571,7 @@ const poster = computed(() => {
               :title="subscribeState === 'done'
                 ? '这个番号已经订阅过了，订阅检查会继续盯它'
                 : '建一条番号订阅，下一次订阅检查自动搜它，搜到合格资源按规则自动下载'"
-              @click="onSubscribe"
+              @click.stop="onSubscribe"
             >{{ subscribeState === 'done' ? '✓ 已订阅该影片' : '📌 转到订阅并自动搜索' }}</v-btn>
           </td>
         </tr>
@@ -588,6 +612,20 @@ const poster = computed(() => {
   font-size: 15px;
   font-weight: 700;
   letter-spacing: 0.2px;
+}
+
+/* 小封面与番号是打开详情抽屉的入口：指针与悬停主色过渡 */
+.avh-cand__open {
+  cursor: pointer;
+  transition: color 0.18s var(--avh-ease), border-color 0.18s var(--avh-ease);
+}
+
+.avh-cand__poster.avh-cand__open:hover {
+  border-color: var(--avh-border-hover);
+}
+
+.avh-cand__no.avh-cand__open:hover {
+  color: rgb(var(--v-theme-primary));
 }
 
 .avh-cand__hint {
@@ -791,6 +829,13 @@ const poster = computed(() => {
 .avh-tag--uc {
   border-color: rgba(var(--v-theme-secondary), 0.5);
   background: rgba(var(--v-theme-secondary), 0.2);
+  color: rgb(var(--v-theme-on-surface));
+}
+
+/* AI 破解：主色，与普通「破解」（次要色）区分 */
+.avh-tag--ai {
+  border-color: rgba(var(--v-theme-primary), 0.55);
+  background: rgba(var(--v-theme-primary), 0.24);
   color: rgb(var(--v-theme-on-surface));
 }
 

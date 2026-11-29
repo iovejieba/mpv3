@@ -3,8 +3,9 @@
  * 演员行 / 演员卡（头像 + 艺名 + 中文名 + 收藏态）。
  *
  * 对应老实现 `views/actors.js` 的**两处同一结构**：
- * 1. `renderActors()` 的「我的演员」卡片 —— 右上角 `⭐`、点击进作品史；
- * 2. `openActorPicker()` 的「从演员榜挑选」卡片 —— 无星标、点击就地加收藏，
+ * 1. `renderActors()` 的「我的演员」卡片 —— 右上角「已订阅」徽标（仅已开启新片订阅的演员）、
+ *    点击进作品史；
+ * 2. `openActorPicker()` 的「从演员榜挑选」卡片 —— 无徽标、点击就地加收藏，
  *    已收藏的换成 `<span class="tag on">✓ 已收藏</span>`。
  *
  * DOM/文案对照（老实现）：
@@ -17,12 +18,17 @@
  * </div>
  * ```
  * 差异：老实现用 `data-n`/`data-av`/`data-zh` + 事件委托，Vue 里改成 props + emit，
- * 行为（点卡片 = 打开作品史 / 加收藏）不变。
+ * 行为（点卡片 = 打开作品史 / 加收藏）不变。星标仍由 `favorited` 驱动，供搜索结果这类
+ * "从别处看演员"的调用点标出已收藏；收藏网格不传 `favorited`（那里每张卡都是已收藏，
+ * 星标不携带信息），改由 `subscribed` 驱动右上角的「已订阅」徽标。
+ * 挑选弹窗的 `✓ 已收藏` 标签维持原样。
  *
- * 0.7.2 起改为「三个互不顶替的显示项」（老实现的 `/ zh` 斜杠后缀已取消）：
- * 主位 = 中文名优先（无中文名才退回原名）；辅位 = 仅当主位是中文名时另画一行原名；
+ * 三个互不顶替的显示项（老实现的 `/ zh` 斜杠后缀已取消）：
+ * 主位 = `zh || name`；辅位 = 仅当 `zh` 非空且与原名不同时另画一行原名（同名为空串）；
  * 附加行 = 备注（有才画），**永不占用主位**。
  */
+import { computed } from 'vue'
+import { splitActorName } from '../../composables/actorName'
 import Thumb from './Thumb.vue'
 
 const props = withDefaults(
@@ -40,8 +46,13 @@ const props = withDefaults(
     avatar?: string
     /** 本插件实例 id（传给 Thumb 拼图片代理）。 */
     pluginId?: string
-    /** 已收藏：显示右上角 `⭐`；挑选态下换成「✓ 已收藏」标签。 */
+    /** 已收藏：非挑选态下显示右上角 `⭐`（收藏网格不传它）；挑选态换成「✓ 已收藏」标签。 */
     favorited?: boolean
+    /**
+     * 已开启新片订阅：收藏卡右上角显示「已订阅」徽标。
+     * 只作用于非挑选态的卡片；挑选态维持 `favorited` 的标签口径。
+     */
+    subscribed?: boolean
     /** 挑选态（演员榜弹窗：可点「➕ 收藏」）；否则是「我的演员」卡片。 */
     picker?: boolean
     /** 就地加收藏正在飞（挑选态：禁用并转圈）。 */
@@ -53,6 +64,7 @@ const props = withDefaults(
     avatar: '',
     pluginId: '',
     favorited: false,
+    subscribed: false,
     picker: false,
     adding: false,
   },
@@ -64,6 +76,13 @@ const emit = defineEmits<{
   /** 挑选态点「➕ 收藏」（与 select 同一个动作，分开是为了后续想加二次确认时不改调用点）。 */
   (event: 'add', name: string): void
 }>()
+
+/**
+ * 主位与辅位名称：判据在 `composables/actorName.ts`（与详情抽屉、演员档案同一份）。
+ * 辅位为空串时容器仍保留占位（见 `.avh-actor__zh` 的 `min-height` 与 `line-height`），
+ * 使同一行的卡片高度严格一致。
+ */
+const names = computed(() => splitActorName(props.name, props.zh))
 
 function onSelect(): void {
   if (props.picker && props.favorited) return
@@ -83,6 +102,7 @@ function onSelect(): void {
     @click="onSelect"
   >
     <div v-if="!picker && favorited" class="avh-actor__star">⭐</div>
+    <div v-if="!picker && subscribed" class="avh-actor__sub">已订阅</div>
     <Thumb
       class="avh-actor__av"
       variant="av"
@@ -91,9 +111,9 @@ function onSelect(): void {
       :plugin-id="pluginId"
     />
     <!-- 主位（大字）：有中文名就上中文名，没有才退回原名 —— 备注永远进不来 -->
-    <div class="avh-actor__nm">{{ zh || name }}</div>
-    <!-- 辅位（小字）：仅当主位已经是中文名时，才在下面另画一行原名；主位已是原名就不重复画 -->
-    <div v-if="zh" class="avh-actor__zh">{{ name }}</div>
+    <div class="avh-actor__nm">{{ names.primary }}</div>
+    <!-- 辅位（小字）：中文名与原名不同才另画一行；同名时为空串，容器常驻以保持卡片等高 -->
+    <div class="avh-actor__zh">{{ names.secondary }}</div>
     <!-- 附加行：备注独立成行（更小更浅），有才画 —— 空行会把没备注的卡片撑高，网格里两种卡片就对不齐了 -->
     <div v-if="alias" class="avh-actor__alias">{{ alias }}</div>
     <div v-if="picker" class="avh-actor__tag">
@@ -122,11 +142,28 @@ function onSelect(): void {
   transform: translateY(-2px);
 }
 
+/* 已收藏星标：只在"从别处看演员"的调用点画（搜索结果里标出已收藏），
+   收藏网格不传 `favorited`，因此那里只有「已订阅」徽标 */
 .avh-actor__star {
   position: absolute;
   right: 8px;
   top: 8px;
   font-size: 14px;
+}
+
+/* 「已订阅」徽标：只给已开启新片订阅的演员，贴在卡片右上角（收藏网格不再画星标） */
+.avh-actor__sub {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.6;
+  color: rgb(var(--v-theme-primary));
+  background: rgba(var(--v-theme-primary), 0.14);
+  border: 1px solid rgba(var(--v-theme-primary), 0.45);
+  border-radius: var(--avh-radius-sm);
 }
 
 .avh-actor__av {
@@ -148,6 +185,7 @@ function onSelect(): void {
 
 .avh-actor__zh {
   min-height: 16px;
+  line-height: 16px;
   font-size: 11px;
   color: rgba(var(--v-theme-on-surface), 0.5);
 }

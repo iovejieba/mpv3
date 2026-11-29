@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
+import { definePluginAsync } from '../composables/asyncComponent'
+// 设计令牌与统一细滚动条（P2-1）：全局样式，随本组件的 CSS 一起加载。
+import '../styles/tokens.css'
 import { DEFAULT_MAX_WIDTH, type ConfigProps } from './contract'
 import { CONSOLE_EMIT_NAMES } from './emitContract'
 import {
   bindPluginApi,
-  errorText,
   hostToast,
   type PluginApi,
   type PluginConfig,
@@ -12,48 +14,36 @@ import {
 import { useRuntimeInfo } from '../composables/useRuntimeInfo'
 import { useSettingsDraft, type RuleState } from '../composables/useSettingsDraft'
 import { useHostConfirm } from '../composables/useHostDialogs'
-import {
-  ACTOR_DEFAULTS,
-  ACTOR_SECTIONS,
-  NOTIFY_DEFAULTS,
-  NOTIFY_SECTIONS,
-  SCRAPE_DEFAULTS,
-  SCRAPE_SECTIONS,
-  SETTINGS_SECTIONS,
-  toActorSettings,
-  toNotifySettings,
-  toScrapeSettings,
-  type ActorSettings,
-  type NotifySettings,
-  type ScrapeSettings,
-  type SectionItem,
-} from './settings/panels'
+import { restoreSectionScroll, saveSectionScroll } from '../composables/sectionScroll'
+import { SETTINGS_SECTIONS, type SectionItem } from './settings/panels'
 import GeneralPanel from './settings/GeneralPanel.vue'
-import SitesPanel from './settings/SitesPanel.vue'
-import RulePanel from './settings/RulePanel.vue'
-import ScrapePanel from './settings/ScrapePanel.vue'
-import ActorPanel from './settings/ActorPanel.vue'
-import ScrapeRulePanel from './settings/ScrapeRulePanel.vue'
-import NotifyPanel from './settings/NotifyPanel.vue'
-import LibraryPanel from './settings/LibraryPanel.vue'
-import RuntimePanel from './settings/RuntimePanel.vue'
-import AboutPanel from './settings/AboutPanel.vue'
-import SiteSearchView from './views/SiteSearchView.vue'
-import DownloadsView from './views/DownloadsView.vue'
-import LibraryView from './views/LibraryView.vue'
-import TasksView from './views/TasksView.vue'
-import SubsView from './views/SubsView.vue'
-import ActorsView from './views/ActorsView.vue'
-import ActorLibraryView from './views/ActorLibraryView.vue'
 import DiscoverView from './views/DiscoverView.vue'
-import ScrapeView from './views/ScrapeView.vue'
-import DetailDrawer from './detail/DetailDrawer.vue'
-import NotifyDrawer from './detail/NotifyDrawer.vue'
-import SearchDialog from './detail/SearchDialog.vue'
 import BottomToast from './common/BottomToast.vue'
 import { usePluginStore } from '../composables/usePluginStore'
 import { countUnread } from '../composables/noticesSeen'
 import { takePendingSettingsSection } from '../composables/settingsJump'
+
+// 非首屏 15 个按需拆包：6 个数据台视图 + 6 个设置面板 + 3 个跨栏弹层。
+// 统一走 `definePluginAsync`：带加载占位、错误提示与「重试」出口，分包加载失败不会
+// 静默渲染成空白（裸 `defineAsyncComponent` 会把失败态缓存到会话结束，见该文件说明）。
+const SitesPanel = definePluginAsync(() => import('./settings/SitesPanel.vue'))
+const RulePanel = definePluginAsync(() => import('./settings/RulePanel.vue'))
+const NotifyPanel = definePluginAsync(() => import('./settings/NotifyPanel.vue'))
+const LibraryPanel = definePluginAsync(() => import('./settings/LibraryPanel.vue'))
+const RuntimePanel = definePluginAsync(() => import('./settings/RuntimePanel.vue'))
+const AboutPanel = definePluginAsync(() => import('./settings/AboutPanel.vue'))
+
+const ActorsView = definePluginAsync(() => import('./views/ActorsView.vue'))
+const SubsView = definePluginAsync(() => import('./views/SubsView.vue'))
+const TasksView = definePluginAsync(() => import('./views/TasksView.vue'))
+const DownloadsView = definePluginAsync(() => import('./views/DownloadsView.vue'))
+const LibraryView = definePluginAsync(() => import('./views/LibraryView.vue'))
+const SiteSearchView = definePluginAsync(() => import('./views/SiteSearchView.vue'))
+const PtSquareView = definePluginAsync(() => import('./views/PtSquareView.vue'))
+
+const DetailDrawer = definePluginAsync(() => import('./detail/DetailDrawer.vue'))
+const NotifyDrawer = definePluginAsync(() => import('./detail/NotifyDrawer.vue'))
+const SearchDialog = definePluginAsync(() => import('./detail/SearchDialog.vue'))
 
 /**
  * 壳只有两种**入口模式**，决定设置窗口的初始开合：
@@ -90,11 +80,9 @@ const emit = defineEmits(CONSOLE_EMIT_NAMES)
 
 const DATA_SECTIONS: SectionItem[] = [
   { key: 'discover', title: '发现榜单', icon: 'mdi-chart-line' },
+  // 「PT 广场」（方案 §4.1）：站点成人区的当页种子按番号聚合成卡片墙，卡片上直接下单。
+  { key: 'ptsquare', title: 'PT 广场', icon: 'mdi-compass-rose' },
   { key: 'actors', title: '我的演员', icon: 'mdi-account-star' },
-  // 「演员库」（0.9.0 演员线 S5 加）：后端 actor 表的全部演员（卡片墙 + 缺头像筛选 + 详情）。
-  // 与「我的演员」分工：那一栏是**我收藏的**演员作品史，这一栏是**刮削得到的**演员与头像维护。
-  // 图标刻意与「我的演员」区分开（同一个 mdi-account-star 会让左栏出现两个一模一样的图标）。
-  { key: 'actorLibrary', title: '演员库', icon: 'mdi-account-box-multiple' },
   { key: 'subs', title: '订阅', icon: 'mdi-rss' },
   { key: 'tasks', title: '任务', icon: 'mdi-clipboard-list' },
   // 「下载」内部有两个页签（下载中 / 下载历史，2026-10-12 融合）：完成的番号落到台账后
@@ -103,25 +91,16 @@ const DATA_SECTIONS: SectionItem[] = [
   // 「已入库的番号」（2026-10-12 加）：Emby 库里**此刻**的片子，实时口径，删了就不在其中。
   // 与「下载历史」分工明确：这一栏答"库里有什么"，那一栏答"插件下过什么"。
   { key: 'library', title: '已入库的番号', icon: 'mdi-library-shelves' },
-  // 「刮削」（v4 刮削线 0.7.0 加）：全库刮削工作台 + 数据源自检两个页签（`ScrapeView.vue`）。
-  // 排在最后：它是"收拾已入库的片子"，读的顺序本来就在下载/入库之后。
-  { key: 'scrape', title: '刮削', icon: 'mdi-auto-fix' },
   { key: 'sitesearch', title: '站点搜索', icon: 'mdi-magnify' },
 ]
 
 const pluginId = computed(() => props.pluginId || props.sourcePluginId || '')
 
 /**
- * 数据台**已原生化**的栏目 → 视图组件（S6 增量替换，设计文档 §6.1）。
+ * 数据台**已原生化**的栏目 → 视图组件（0.10.0 收口为七栏）。
  *
- * **六栏到这里全部原生化**（2026-10-10，`discover` 是最后一栏）；0.3.4 起多出第七栏
- * `history`（下载历史，见 `docs/AVHelper-下载历史设计.md`），2026-10-12 那一栏**并进「下载」栏
- * 的两个页签**（左栏省下一格），同一天新增第七栏 `library`（已入库的番号，
- * 见 `docs/AVHelper-已入库列表设计.md`）。
- *
- * 2026-11-01 起这张表是**唯一**的栏目渲染来源：旧内嵌应用（`ui/` 那个 iframe，原来由
- * `AppFrame.vue` 承载）已随 `ui/` 目录一起删除，表里没有的栏目只会出一句提示 ——
- * 加栏目就得在这里加一个视图组件，别再指望回退页面。
+ * 2026-11-01 起这张表是**唯一**的栏目渲染来源：旧内嵌应用（`ui/` 那个 iframe）已删除，
+ * 表里没有的栏目只会出一句提示。
  *
  * 所有原生视图共用同一组 props（`store` / `pluginId` / `api` / `toast`）；
  * `@switch` / `@refresh-side` / `@open-movie` 也统一绑在 `<component>` 上——没有声明这些
@@ -129,16 +108,13 @@ const pluginId = computed(() => props.pluginId || props.sourcePluginId || '')
  */
 const NATIVE_VIEWS: Record<string, Component> = {
   discover: DiscoverView,
+  ptsquare: PtSquareView,
   sitesearch: SiteSearchView,
   downloads: DownloadsView,
   library: LibraryView,
   tasks: TasksView,
   subs: SubsView,
   actors: ActorsView,
-  // 第九栏（0.9.0 演员线 S5）：演员库（卡片墙 + 详情：轮播 / 重刮 / 锁 / 3:4 裁剪）。
-  actorLibrary: ActorLibraryView,
-  // 第八栏（v4 刮削线 0.7.0）：全库刮削工作台 + 数据源自检。
-  scrape: ScrapeView,
 }
 
 /** iframe 必须用实例 id（普通插件 = pluginId；分身共享同一份联邦产物）。 */
@@ -150,6 +126,20 @@ const framePluginId = computed(() => props.pluginId || props.sourcePluginId || '
  */
 const section = ref<string>(DATA_SECTIONS[0]!.key)
 const settingsSection = ref<string>(SETTINGS_SECTIONS[0]!.key)
+
+/**
+ * 内容区根节点：切换栏目时按它找真正在滚的那一层，记下/还原滚动位置。
+ *
+ * 视图切走会卸载（`<component :is>` 换实例），滚动位置跟着丢；用户从「PT 广场」翻到中段、
+ * 点进详情或切去别的栏目再回来时，期望停在原处而不是回到顶部。
+ */
+const contentEl = ref<HTMLElement | null>(null)
+
+watch(section, (next, prev) => {
+  if (!prev || prev === next) return
+  saveSectionScroll(prev, contentEl.value)
+  void nextTick(() => restoreSectionScroll(next, contentEl.value))
+})
 /**
  * 设置窗口开合。
  *
@@ -170,12 +160,15 @@ const noticeClearing = ref(false)
  * - `actorFocus` / `actorNonce`：老 `openActor(name)` 的落点（切到「我的演员」栏并打开 ta）。
  */
 const drawerOpen = ref(false)
+const drawerEverOpened = ref(false)
 /** 抽屉当前番号（老 `CURSOR.number`）：声明式下传，抽屉内部再走 `openMovie` 那套守卫。 */
 const drawerNumber = ref('')
 /** 抽屉当前 javdb id（老 `CURSOR.id`）：同一部片重开时复用，换片才清。 */
 const drawerId = ref('')
 const searchOpen = ref(false)
-const searchDialog = ref<InstanceType<typeof SearchDialog> | null>(null)
+const searchEverOpened = ref(false)
+const searchKeyword = ref('')
+const searchNonce = ref(0)
 const query = ref('')
 const actorFocus = ref('')
 const actorNonce = ref(0)
@@ -184,13 +177,14 @@ const actorNonce = ref(0)
  * 通知抽屉（老 `ui/index.html` 的 `#bellBtn` / `#ndrawer` + `ui/views/notify.js`）：
  * 与详情抽屉、搜索弹窗一样是**跨栏目**的浮层，所以状态同样由壳持有。
  *
- * - 数据源就是数据台的 store（`store.notices`）；`/bootstrap` 每 15s 轮询已经在拉它
+ * - 数据源就是数据台的 store（`store.notices`）；`/bootstrap` 自适应轮询已经在拉它
  *   （`useRuntimeInfo`），所以这里**不新开轮询、也不额外打 `/notices`**；
  * - 未读角标与设置台「通知」栏共用同一个已读位点
  *   （**键 = `avhnext.settings.noticesSeen`**，见 `composables/noticesSeen.ts`）；
  * - 打开抽屉即 `markNoticesSeen()`（抽屉内部做），角标随位点响应式归零。
  */
 const notifyOpen = ref(false)
+const notifyEverOpened = ref(false)
 
 /**
  * 未读条数（`time` 晚于已读位点的条数）。
@@ -211,6 +205,7 @@ function notifyUnread(): number {
 function openNotify(): void {
   drawerOpen.value = false
   searchOpen.value = false
+  notifyEverOpened.value = true
   notifyOpen.value = true
 }
 
@@ -250,22 +245,16 @@ const activeSetting = computed<SectionItem>(
 )
 
 /**
- * 每个栏目的**一句话用途**（画在右栏标题头右侧）。
- *
- * 写在壳里而不是 `panels.ts`：这份文案只服务于「我知道自己进的是哪一栏」，
- * 面板自己已经有一句副标题；两处都改反而容易出现第三种说法。
+ * 每个栏目的短词提示（画在右栏标题头右侧）：只标用途，具体说明由面板自身承担。
  */
 const SETTINGS_HINTS: Record<string, string> = {
-  general: '启用开关、代理、数据目录与缓存上限',
-  sites: '搜索范围与优先站点',
-  rule: '打分与淘汰的基准，订阅检查、自动下载都按它走',
-  scrape: '自建刮削层：模式、简介源、翻译模型、预告片',
-  scrapeRule: '字段级择优、清洗词表、命名模板与限流',
-  actor: '演员头像来源、gFriends 索引、自动同步与一键补齐',
-  notify: '推送渠道、推送哪些通知、订阅检查时间表',
-  library: 'Emby 媒体库与识别参数',
-  runtime: '缓存占用、清理与运行状态',
-  about: '版本与仓库地址',
+  general: '启用、代理与路径',
+  sites: '搜索范围',
+  rule: '打分与淘汰',
+  notify: '推送与时间表',
+  library: 'Emby 媒体库',
+  runtime: '缓存与运行状态',
+  about: '版本与仓库',
 }
 
 const activeSettingHint = computed(() => SETTINGS_HINTS[activeSetting.value.key] || '')
@@ -381,6 +370,27 @@ const dataSections = computed<(SectionItem & { badge: NavBadge | null })[]>(() =
   DATA_SECTIONS.map(item => ({ ...item, badge: navBadges.value[item.key] ?? null })),
 )
 
+/**
+ * 「运行概况」2×2 指标格：点任意一格切到对应栏目（既是仪表盘也是快捷入口）。
+ * 栏目 key 直接取自 `DATA_SECTIONS`，与左栏导航同一份来源。
+ */
+function goSection(key: string): void {
+  section.value = key
+}
+
+/** 缓存占用比例（0–100）：拿不到字节数或上限时返回 `null`，不画进度条。 */
+const cachePercent = computed<number | null>(() => {
+  const data = bootstrap.value as Record<string, any> | null
+  if (!data) return null
+  const used = Number(data.cacheSize)
+  const limit = Number(data.cacheLimit)
+  if (!Number.isFinite(used) || !Number.isFinite(limit) || limit <= 0) return null
+  return Math.min(100, Math.max(0, Math.round((used / limit) * 100)))
+})
+
+/** 缓存上限文案（`/bootstrap.cacheLimitText`）；后端没带时显示 `—`。 */
+const cacheLimitText = computed(() => String((bootstrap.value as any)?.cacheLimitText || '—'))
+
 /** 设置草稿：脏标记与保存顺序都在这里（设计文档 §5）。 */
 const draft = useSettingsDraft({
   api: currentApi(),
@@ -397,6 +407,9 @@ const draft = useSettingsDraft({
 const {
   rule: ruleDraft,
   hostConfig,
+  notifyView,
+  notifyMeta,
+  notifyLoadError,
   sites,
   sitesLoaded,
   /**
@@ -422,10 +435,12 @@ const {
   error: draftError,
   sectionDirty,
   load: loadDraft,
+  ensureNotifyLoaded,
+  patchNotify,
+  testChannel,
   applyBootstrap,
   hydrateHost,
   save: saveDraft,
-  loadNotices,
   cleanCache: cleanCacheDraft,
 } = draft
 
@@ -443,317 +458,38 @@ function patchRule(patch: Partial<RuleState>): void {
   ruleDraft.value = { ...current, ...patch }
 }
 
-/**
- * 刮削两栏（「刮削」「刮削规则」）的设置草稿（v4 刮削线 0.7.0 加）。
- *
- * **为什么不挂进 `useSettingsDraft`**：那份草稿的字段集合是写死的（`RuleState` / `HostConfigDraft`），
- * 脏标记（`sameRule` / `sameHost`）也只比那几个键 —— 新字段挂上去既不进 payload、
- * 也不触发「● 未保存」，而 `save()` 在 `!dirty` 时**一个请求都不发**。
- *
- * **为什么走 `POST /rule`**：契约 §3.7 没有刮削配置端点，而 `/rule` 这本就是插件自管设置的通路
- * —— 后端 `tasks.merge_rule()` 是 `merged.update(rule)`（未知键原样保留），`api_rule` 把整份
- * dict 存进 kv，GET 原样回。主统筹 2026-10-14 已批准这条落点与 11 个键名（见 `SCRAPE_KEYS`）。
- *
- * 顺序：`saveAll()` 里**先**提交这一份补丁，再走草稿层原来的「先 /rule 后宿主配置」。
- */
-const scrapeSettings = ref<ScrapeSettings>({ ...SCRAPE_DEFAULTS })
-const scrapePatches = ref<Partial<ScrapeSettings>>({})
-const scrapeDirty = computed(() => Object.keys(scrapePatches.value).length > 0)
-/** 面板显示值 = 已存值 + 未提交补丁（面板只读这一份，自己不存状态）。 */
-const scrapeView = computed<ScrapeSettings>(() => ({ ...scrapeSettings.value, ...scrapePatches.value }))
-/** 只在真正进这两栏时读一次 `GET /rule`。 */
-let scrapeLoaded = false
-
-function ensureScrapeLoaded(): void {
-  if (scrapeLoaded) return
-  scrapeLoaded = true
-  void loadScrapeSettings()
-}
-
-async function loadScrapeSettings(): Promise<void> {
-  try {
-    const res: any = await currentApi().get('plugin/rule')
-    const payload = res && typeof res === 'object' && 'data' in res ? res.data : res
-    const raw = payload && typeof payload === 'object' && 'rule' in payload ? payload.rule : payload
-    scrapeSettings.value = toScrapeSettings(raw)
-  } catch {
-    // 读不到（老后端 / 请求失败）：保持默认值即可，保存时后端 `merge_rule()` 还会兜一道。
-    scrapeSettings.value = { ...SCRAPE_DEFAULTS }
-  }
-}
-
-function patchScrape(patch: Partial<ScrapeSettings>): void {
-  scrapePatches.value = { ...scrapePatches.value, ...patch }
-}
-
-/**
- * 提交刮削设置（只发补丁本身）。
- *
- * 后端是**以已存规则为基准合并**（`merge_rule({**self.global_rule(), **payload.rule})`），
- * 所以只发 11 个刮削键不会冲掉「下载规则」那一批；失败时保持脏标记并报错，不静默。
- */
-async function saveScrapeSettings(): Promise<boolean> {
-  if (!scrapeDirty.value) return true
-  try {
-    const res: any = await currentApi().post('plugin/rule', { rule: { ...scrapePatches.value } })
-    const payload = res && typeof res === 'object' && 'data' in res ? res.data : res
-    if (payload && typeof payload === 'object' && (payload as any).success === false) {
-      toast.error(String((payload as any).message || '刮削设置保存失败'))
-      return false
-    }
-    scrapeSettings.value = { ...scrapeSettings.value, ...scrapePatches.value }
-    scrapePatches.value = {}
-    return true
-  } catch (err) {
-    toast.error(`刮削设置保存失败：${errorText(err)}`)
-    return false
-  }
-}
-
-/**
- * 「演员」栏的设置草稿（0.9.0 演员线 S5 加）。
- *
- * 与上面刮削两栏**同一套机制、同一份 kv**（`POST /rule`），只是键名不同
- * （`ACTOR_KEYS`：`actorEnabled` / `actorGfriends` / `actorJavdbFallback` /
- * `actorAutoSync` / `actorBatchSize` / `actorInterval`）。
- * 两侧刻意各写一份状态而不是合并：合并要动刮削那条已经真机验收过的路径，收益只是一次 GET。
- * 脏标记同样在 `panels.ts` 里标 `none`，由 `sectionDirtyEx()` 或进来。
- */
-const actorSettings = ref<ActorSettings>({ ...ACTOR_DEFAULTS })
-const actorPatches = ref<Partial<ActorSettings>>({})
-const actorDirty = computed(() => Object.keys(actorPatches.value).length > 0)
-/**
- * ⚠️ 必须是 `computed(() => ({...}))`：写成 `computed({...})`（少一层箭头）时 Vue 收到的是
- * **普通对象**，第一次读 `.value` 就抛 `TypeError: computed.fn is not a function` ——
- * 真机症状是"点进『演员』栏，整个设置窗口直接消失"（2026-10-27 本会话踩到过，
- * 迷你宿主把它打成 vue:render function 错误，没有任何面板上的提示）。
- */
-const actorView = computed<ActorSettings>(() => ({ ...actorSettings.value, ...actorPatches.value } as ActorSettings))
-/**
- * 「演员」栏读一次 `GET /rule` 的闸门。
- *
- * ⚠️ 0.9.1 之前这里是 `let actorLoaded = false` + `catch { 回落默认值 }`：读**失败**
- * （宿主 api 没就绪、`/rule` 500）会把默认值当已存值用，勾选框与真实设置对不上；
- * 而「列一次也不重试」又能让一次失败永久生效。现在只在**读成功**时置真，
- * 失败时留 false + 记下原因，下次再点进这一栏会重读（`NotifyPanel` 同一套写法）。
- */
-const actorLoaded = ref(false)
-const actorLoadError = ref('')
-
-function ensureActorLoaded(): void {
-  if (actorLoaded.value) return
-  void loadActorSettings()
-}
-
-async function loadActorSettings(): Promise<void> {
-  actorLoadError.value = ''
-  try {
-    const res: any = await currentApi().get('plugin/rule')
-    const payload = res && typeof res === 'object' && 'data' in res ? res.data : res
-    const raw = payload && typeof payload === 'object' && 'rule' in payload ? payload.rule : payload
-    actorSettings.value = toActorSettings(raw)
-    actorLoaded.value = true
-  } catch (err) {
-    // 读不到（老后端 / 请求失败）：保持默认值，但**把原因摆到界面上**，并在下次进栏时重试。
-    actorSettings.value = { ...ACTOR_DEFAULTS }
-    actorLoadError.value = errorText(err)
-  }
-}
-
-function patchActor(patch: Partial<ActorSettings>): void {
-  actorPatches.value = { ...actorPatches.value, ...patch }
-}
-
-/**
- * 提交演员设置（只发补丁本身）。
- *
- * 后端是**以已存规则为基准合并**（`merge_rule({**self.global_rule(), **payload.rule})`），
- * 所以只发这几个键不会冲掉「下载规则」与「刮削」那两批。
- */
-async function saveActorSettings(): Promise<boolean> {
-  if (!actorDirty.value) return true
-  try {
-    const res: any = await currentApi().post('plugin/rule', { rule: { ...actorPatches.value } })
-    const payload = res && typeof res === 'object' && 'data' in res ? res.data : res
-    if (payload && typeof payload === 'object' && (payload as any).success === false) {
-      toast.error(String((payload as any).message || '演员设置保存失败'))
-      return false
-    }
-    actorSettings.value = { ...actorSettings.value, ...actorPatches.value }
-    actorPatches.value = {}
-    return true
-  } catch (err) {
-    toast.error(`演员设置保存失败：${errorText(err)}`)
-    return false
-  }
-}
-
-/**
- * 「通知」栏的设置草稿（0.9.1，2026-10-27 用户要求）。
- *
- * 四件事与上面刮削/演员**同一套机制**（`POST /rule` 这份 kv、后端 `merge_rule()` 保留未知键、
- * 脏标记在 `panels.ts` 里标 `none`、由 `sectionDirtyEx()` 或进来）：
- * `notifyPush`（总开关）/ `notifyChannels`（发到哪几个渠道）/ `notifyKinds`（推哪些通知）/
- * `notifyCron`（订阅检查时间表）。另外两样**不进草稿**、只读展示：渠道清单
- * （`GET /notify` 的 `channels[]`）与实际生效的宿主 cron（`cron{}`）。
- */
-const notifySettings = ref<NotifySettings>({ ...NOTIFY_DEFAULTS })
-const notifyPatches = ref<Partial<NotifySettings>>({})
-const notifyDirty = computed(() => Object.keys(notifyPatches.value).length > 0)
-/** 面板显示值 = 已存值 + 未提交补丁（同上：必须包一层箭头函数）。 */
-const notifyView = computed<NotifySettings>(() => ({ ...notifySettings.value, ...notifyPatches.value } as NotifySettings))
-/** `GET /notify` 的渠道与分类清单（`null` = 还没拿到，面板按内置表先画）。 */
-const notifyMeta = ref<{ channels: Array<{ name: string; label: string }>; kinds: Array<{ name: string; label: string }>; cronText: string } | null>(null)
-const notifyLoaded = ref(false)
-const notifyLoadError = ref('')
-
-function ensureNotifyLoaded(): void {
-  if (notifyLoaded.value) return
-  void loadNotifySettings()
-}
-
-/** 读 `/notify`（渠道清单 + 分类 + 当前设置）；读不到只记原因，草稿照旧可用。 */
-async function loadNotifySettings(): Promise<void> {
-  notifyLoadError.value = ''
-  try {
-    const res: any = await currentApi().get('plugin/notify')
-    const payload = unwrapPayload(res)
-    const conf = payload && typeof payload === 'object' ? payload.conf : null
-    notifySettings.value = toNotifySettings(conf)
-    const channels = Array.isArray(payload?.channels) ? payload.channels : []
-    const kinds = Array.isArray(payload?.kinds) ? payload.kinds : []
-    notifyMeta.value = {
-      channels: channels.map((row: any) => ({ name: String(row?.name || ''), label: String(row?.label || row?.name || '') })).filter((row: any) => row.name),
-      kinds: kinds.map((row: any) => ({ name: String(row?.name || ''), label: String(row?.label || row.name || '') })).filter((row: any) => row.name),
-      cronText: cronTextOf(payload?.cron),
-    }
-    notifyLoaded.value = true
-  } catch (err) {
-    // 老后端没有 `/notify`（404）：用内置的默认设置与内置渠道表，**原因照样显示出来**
-    notifySettings.value = { ...NOTIFY_DEFAULTS }
-    notifyLoadError.value = errorText(err)
-  }
-}
-
-function patchNotify(patch: Partial<NotifySettings>): void {
-  notifyPatches.value = { ...notifyPatches.value, ...patch }
-}
-
-/** 提交通知设置（只发补丁本身，不会冲掉别的栏）。 */
-async function saveNotifySettings(): Promise<boolean> {
-  if (!notifyDirty.value) return true
-  try {
-    const res: any = await currentApi().post('plugin/rule', { rule: { ...notifyPatches.value } })
-    const payload = res && typeof res === 'object' && 'data' in res ? res.data : res
-    if (payload && typeof payload === 'object' && (payload as any).success === false) {
-      toast.error(String((payload as any).message || '通知设置保存失败'))
-      return false
-    }
-    notifySettings.value = { ...notifySettings.value, ...notifyPatches.value }
-    notifyPatches.value = {}
-    return true
-  } catch (err) {
-    toast.error(`通知设置保存失败：${errorText(err)}`)
-    return false
-  }
-}
-
-/** 信封归一（`{data:{…}}` → `{…}`），三处草稿共用。 */
-function unwrapPayload(res: any): any {
-  return res && typeof res === 'object' && 'data' in res ? res.data : res
-}
-
-/** `cron{}`（宿主 kwargs，每段是整数列表）→ 一行 5 段表达式的**只读回显**。 */
-function cronTextOf(cron: any): string {
-  if (!cron || typeof cron !== 'object') return ''
-  const part = (value: any) => {
-    if (Array.isArray(value) && value.length) return value.length > 1 ? value.join(',') : String(value[0])
-    return typeof value === 'number' ? String(value) : '*'
-  }
-  return ['minute', 'hour', 'day', 'month', 'day_of_week'].map(key => part(cron[key])).join(' ')
-}
-
-/** 「通知设置」里某个渠道的「测试」：`POST /notify/test {channel}`（只发这一个渠道）。 */
-async function testChannel(channel: string): Promise<void> {
-  try {
-    const res: any = await currentApi().post('plugin/notify/test', { channel })
-    const payload = unwrapPayload(res)
-    if (payload && typeof payload === 'object' && payload.success === false) {
-      toast.warning(String(payload.message || `测试失败（${channel}）`))
-      return
-    }
-    toast.info(String(payload?.message || `已交给 MoviePilot 推送（${channel}）`))
-    // 测试消息也会写进插件自有通知表：顺手刷新设置台那份，用户切过去就能看到
-    await reloadNotices()
-  } catch (err) {
-    toast.warning(`测试失败（${channel}）：${errorText(err)}`)
-  }
-}
-
-/**
- * 左栏脏点：草稿层那两个组 + 刮削两栏 / 演员 / 通知自己的补丁。
- * `panels.ts` 里把这几栏的 `DIRTY_GROUPS` 标成 `none`（草稿层认不出它们的字段），所以在这里或进来。
- */
-function sectionDirtyEx(key: string): boolean {
-  return (
-    sectionDirty(key)
-    || (scrapeDirty.value && SCRAPE_SECTIONS.includes(key))
-    || (actorDirty.value && ACTOR_SECTIONS.includes(key))
-    || (notifyDirty.value && NOTIFY_SECTIONS.includes(key))
-  )
-}
-
 function pick(item: SectionItem): void {
   section.value = item.key
 }
 
 /**
  * 切到设置台的某一栏。
- *
- * ⚠️ 0.9.1 之前这里只做两件事（写 `settingsSection` + 按栏读数据），**没有**兜底：
- * 某个栏目面板没挂上（组件不存在 / 渲染报错）时右栏是一片空白，界面还给不出任何线索
- * （用户 2026-10-27 报的「点『演员』页签后，无任何菜单选项显示」就是这种"白屏"）。
- * 现在两处补救：
- * ① 每一栏都有一行**标题头**（`activeSetting.title` + 一句用途说明），面板画不出来时
- *    用户至少知道自己进的是哪一栏；
- * ② 右栏底部有兜底块（模板里的 `sectionHasPanel()` 判断）：面板整块没渲染出来时，
- *    出一行「本栏没有可显示的内容」+ 原因，而不是一片空白。
  */
 function pickSetting(item: SectionItem): void {
   settingsSection.value = item.key
   ensureSectionReady(item.key)
 }
 
-/** 按栏懒加载：刮削两栏 / 演员 / 通知的字段都不在草稿层里，各读各的 `GET /rule`。 */
+/** 按栏懒加载：通知栏的渠道与设定读一次 `GET /notify`。 */
 function ensureSectionReady(key: string): void {
-  if (SCRAPE_SECTIONS.includes(key)) ensureScrapeLoaded()
-  if (ACTOR_SECTIONS.includes(key)) ensureActorLoaded()
-  if (NOTIFY_SECTIONS.includes(key)) ensureNotifyLoaded()
+  if (key === 'notify') ensureNotifyLoaded()
 }
 
 /**
  * 「发现榜单」点卡片：老实现 `openMovie(number, id)` 打开「影片详情」抽屉
  * （`ui/views/detail.js`：预览图 + 磁力 + 长图补图 + 灯箱）。
- *
- * S6-7 之前这里是一句临时提示；现在换成真实调用：番号与 id 由壳声明式下传，
- * 抽屉内部的 watch 照着老 `openMovie` 的四步走（换片清 `CURSOR.id` → 写 id →
- * 标记「刚打开」→ `paintDetail`）。
  */
 function onOpenMovie(payload: { number?: string; id?: string }): void {
   const number = String(payload?.number || '')
   if (!number) return
   drawerNumber.value = number
   drawerId.value = String(payload?.id || '')
+  drawerEverOpened.value = true
   drawerOpen.value = true
 }
 
 /**
  * 详情抽屉 / 搜索结果里点了演员：老实现 `closeAll(); openActor(name)`。
- *
- * 壳这边做三件事：关掉抽屉与搜索弹窗、切到「我的演员」栏、把演员名交给 `ActorsView`。
- * `actorNonce` 每次自增并参与 `ActorsView` 的 `:key`：老 `openActor` 无论当前在哪一栏
- * 都会重新画一遍作品史；而"已经在看 A、再点一次 A"这种同值场景，只靠 prop 变化
- * 是触发不了的（Vue 不会为同一个值再跑一次 watch），换 key 重挂才真的等价。
  */
 function openActorFromOverlay(name: string): void {
   const target = String(name || '')
@@ -765,12 +501,14 @@ function openActorFromOverlay(name: string): void {
   section.value = 'actors'
 }
 
-/** 顶栏搜索：老 `#qBtn.onclick` / `#qInput` 的 Enter（`doSearch($('#qInput').value)`）。 */
+/** 顶栏搜索：通过 props (`:keyword` + `:search-nonce`) 声明式驱动异步挂载的 SearchDialog。 */
 function runSearch(): void {
   const kw = String(query.value || '').trim()
   if (!kw) return
+  searchEverOpened.value = true
+  searchKeyword.value = kw
+  searchNonce.value += 1
   searchOpen.value = true
-  searchDialog.value?.search(kw)
 }
 
 /** 搜索结果里点影片：老 `closeAll(); openMovie(el.dataset.num, el.dataset.id || '')`。 */
@@ -819,21 +557,11 @@ function messageOf(res: any): string {
 }
 
 /**
- * 顶条「保存修改」（仅设置台）：严格按设计文档 §5 —— 草稿层先 `POST /rule`，
- * 失败就 toast 报错并**不**把宿主配置交出去（弹窗不关）；成功后才 `emit('save')`。
+ * 顶条「保存修改」（仅设置台）：严格按设计文档 §5 —— 草稿层先合并提交 `rule` + `notify` 到 `POST /rule`，
+ * 失败就 toast 报错并**不**把宿主配置交出去（弹窗不关）；成功后才交由宿主保存。
  */
 async function saveAll(): Promise<void> {
   if (draftSaving.value) return
-  // 刮削两栏的字段不在草稿层的字段集合里（见 `scrapeSettings` 的说明）：先单独提交一发。
-  // 失败就**不**往下走 —— 与草稿层「第 1 步失败不提交第 2 步」同一条纪律。
-  const scrapeOk = await saveScrapeSettings()
-  if (!scrapeOk) return
-  // 「演员」栏同理（同一条纪律：上一步失败就不往下走）。
-  const actorOk = await saveActorSettings()
-  if (!actorOk) return
-  // 「通知」栏同理（推送渠道/分类/时间表，与上面同一份 kv）。
-  const notifyOk = await saveNotifySettings()
-  if (!notifyOk) return
   const ok = await saveDraft()
   if (!ok) return
   emit('action')
@@ -908,13 +636,18 @@ function openSettings(): void {
  * 而宿主配置是整份覆盖的 `PUT plugin/<id>` —— 拿空草稿去 PUT 会把 `enabled` / `proxy`
  * 一起写没。2026-10-11 真机就是这么把插件关掉、代理也清空的（详见 `hostLoaded` 的说明）。
  * `./Config` 入口（宿主传了 `initialConfig`）不需要这一步：`hostLoaded` 一开始就是 true。
+ *
+ * 规则与通知只在首次打开时拉取；**宿主配置每次打开都补一次**：`loadHostConfig()` 自己
+ * 在 `hostLoaded` 为真时立即返回，读失败过一次的用户重开设置窗口即可再试，不会被
+ * `hostLoaded` 闸门永久挡在「保存失败」上。
  */
 let draftLoaded = false
 function ensureDraft(): void {
-  if (draftLoaded) return
-  draftLoaded = true
-  void loadHostConfig()
-  void loadDraft()
+  if (!draftLoaded) {
+    draftLoaded = true
+    void loadDraft()
+  }
+  if (!hostLoaded.value) void loadHostConfig()
 }
 
 /** 读一次宿主保存的插件配置（宿主路由 `GET plugin/<实例id>`），给草稿补上基准值。 */
@@ -1040,7 +773,9 @@ onBeforeUnmount(() => {
         </v-toolbar-title>
       </div>
 
-      <!-- 顶栏搜索（老 `ui/index.html` 的 `#qInput` / `#qBtn`）：占位符与按钮文案逐字照抄 -->
+      <!-- 顶栏搜索（老 `ui/index.html` 的 `#qInput` / `#qBtn`）：占位符与按钮文案逐字照抄。
+           「搜索」按钮嵌在输入框的 `#append-inner` 里，输入框与按钮同高、同一层描边，
+           不再出现 40px 输入框与 28px 按钮高低错位 12px 的割裂。 -->
       <div class="avh-searchbox">
         <v-text-field
           v-model="query"
@@ -1048,30 +783,41 @@ onBeforeUnmount(() => {
           variant="outlined"
           hide-details
           single-line
+          clearable
           autocomplete="off"
+          prepend-inner-icon="mdi-magnify"
           placeholder="搜索番号 / 演员（如 SSIS-001）…"
           class="avh-searchbox__input"
           @keydown.enter="runSearch"
-        />
-        <v-btn color="primary" variant="flat" size="small" @click="runSearch">搜索</v-btn>
+        >
+          <template #append-inner>
+            <v-btn
+              color="primary"
+              variant="flat"
+              size="x-small"
+              class="avh-searchbox__btn"
+              @click="runSearch"
+            >搜索</v-btn>
+          </template>
+        </v-text-field>
       </div>
 
       <!-- 右块：与左块严格等宽的第三段，内容右对齐 —— 两块等宽才是搜索框居中的前提。 -->
       <div class="avh-topbar__right">
         <!--
-          🔔 通知（老 `ui/index.html` 顶条最右那颗 `#bellBtn`：`<button class="ghost" id="bellBtn">🔔 通知
-          <span class="bellbadge zero" id="bellCount">0</span></button>`）。
+          通知（老 `ui/index.html` 顶条最右那颗 `#bellBtn`）。
           位置与老实现一致：搜索框右侧、破坏性/主操作按钮之前。
-          角标：未读为 0 时**整颗不画**（等价老 `.bellbadge.zero{display:none}`），
-          计数逻辑与老 `noticeUnread()` 一致（`time` 晚于已读位点的条数）。
+          图标换成与右侧「关闭」同一套 `mdi-*` 图标，未读角标是绝对定位的胶囊红点；
+          未读为 0 时整颗不画（等价老 `.bellbadge.zero{display:none}`）。
         -->
         <v-btn
           variant="text"
           class="avh-bell"
           title="通知"
+          icon
           @click="openNotify"
         >
-          🔔 通知
+          <v-icon icon="mdi-bell-outline" />
           <span v-if="notifyUnread() > 0" class="avh-bellbadge">{{ notifyUnread() }}</span>
         </v-btn>
 
@@ -1120,75 +866,72 @@ onBeforeUnmount(() => {
             </v-list-item>
           </v-list>
 
-          <!-- 运行概况（挂载后取 /bootstrap，每 15s 轮询，页面不可见时暂停）。
-               卡片本身没变，只按 216px 窄栏收紧了内边距与标题档位，见 `.avh-overview` 样式。 -->
+          <!-- 运行概况（挂载后取 /bootstrap，自适应轮询，页面不可见时暂停）。
+               4 项核心计数排成 2×2 指标格：点任意一格切到对应栏目，兼顾仪表盘与快捷入口；
+               下方两行辅助状态（缓存占用配比例条、下次检查）把原来 7 行竖排的高度收掉约 35%。 -->
           <v-card variant="outlined" class="avh-overview mt-2">
             <v-card-item>
               <template #prepend>
                 <v-icon icon="mdi-gauge" color="primary" />
               </template>
               <v-card-title class="text-body-2 font-weight-medium">运行概况</v-card-title>
-              <v-card-subtitle v-if="updatedAt" class="text-caption">更新于 {{ updatedAt }}</v-card-subtitle>
+              <template #append>
+                <v-btn
+                  icon="mdi-refresh"
+                  size="x-small"
+                  variant="text"
+                  title="刷新运行概况"
+                  :loading="runtimeLoading"
+                  @click="refreshRuntime(true)"
+                />
+              </template>
             </v-card-item>
+            <v-card-subtitle v-if="updatedAt" class="text-caption">更新于 {{ updatedAt }}</v-card-subtitle>
 
             <v-card-text>
-              <v-list density="compact" class="pa-0">
-                <v-list-item class="px-0">
-                  <v-list-item-title class="text-body-2">订阅</v-list-item-title>
-                  <template #append>
-                    <span class="text-body-2 font-weight-medium">{{ overview.subs === null ? '—' : overview.subs }}</span>
-                  </template>
-                </v-list-item>
-                <v-list-item class="px-0">
-                  <v-list-item-title class="text-body-2">待确认任务</v-list-item-title>
-                  <template #append>
-                    <span class="text-body-2 font-weight-medium">{{ overview.awaitTasks === null ? '—' : overview.awaitTasks }}</span>
-                  </template>
-                </v-list-item>
-                <v-list-item class="px-0">
-                  <v-list-item-title class="text-body-2">下载中</v-list-item-title>
-                  <template #append>
-                    <span class="text-body-2 font-weight-medium">{{ overview.downloading === null ? '—' : overview.downloading }}</span>
-                  </template>
-                </v-list-item>
-                <v-list-item class="px-0">
-                  <v-list-item-title class="text-body-2">收藏演员</v-list-item-title>
-                  <template #append>
-                    <span class="text-body-2 font-weight-medium">{{ overview.favorites === null ? '—' : overview.favorites }}</span>
-                  </template>
-                </v-list-item>
-                <v-list-item class="px-0">
-                  <v-list-item-title class="text-body-2">通知</v-list-item-title>
-                  <template #append>
-                    <span class="text-body-2 font-weight-medium">{{ overview.notices === null ? '—' : overview.notices }}</span>
-                  </template>
-                </v-list-item>
+              <div class="avh-metrics">
+                <button type="button" class="avh-metric" @click="goSection('subs')">
+                  <span class="avh-metric__num">{{ overview.subs === null ? '—' : overview.subs }}</span>
+                  <span class="avh-metric__label">订阅</span>
+                </button>
+                <button
+                  type="button"
+                  class="avh-metric"
+                  :class="{ 'avh-metric--warn': (overview.awaitTasks ?? 0) > 0 }"
+                  @click="goSection('tasks')"
+                >
+                  <span class="avh-metric__num">{{ overview.awaitTasks === null ? '—' : overview.awaitTasks }}</span>
+                  <span class="avh-metric__label">待确认</span>
+                </button>
+                <button
+                  type="button"
+                  class="avh-metric"
+                  :class="{ 'avh-metric--primary': (overview.downloading ?? 0) > 0 }"
+                  @click="goSection('downloads')"
+                >
+                  <span class="avh-metric__num">{{ overview.downloading === null ? '—' : overview.downloading }}</span>
+                  <span class="avh-metric__label">下载中</span>
+                </button>
+                <button type="button" class="avh-metric" @click="goSection('actors')">
+                  <span class="avh-metric__num">{{ overview.favorites === null ? '—' : overview.favorites }}</span>
+                  <span class="avh-metric__label">收藏演员</span>
+                </button>
+              </div>
 
-                <v-divider class="my-2" />
+              <div class="avh-overview__row">
+                <span>缓存占用</span>
+                <span class="avh-overview__value">
+                  {{ overview.cacheSize }}<template v-if="cacheLimitText !== '—'"> / {{ cacheLimitText }}</template>
+                </span>
+              </div>
+              <div v-if="cachePercent !== null" class="avh-cachebar">
+                <span class="avh-cachebar__fill" :style="{ width: cachePercent + '%' }" />
+              </div>
 
-                <v-list-item class="px-0">
-                  <v-list-item-title class="text-body-2">缓存</v-list-item-title>
-                  <template #append>
-                    <span class="text-body-2 text-medium-emphasis">{{ overview.cacheSize }}</span>
-                  </template>
-                </v-list-item>
-                <v-list-item class="px-0">
-                  <v-list-item-title class="text-body-2">下次检查</v-list-item-title>
-                  <template #append>
-                    <span class="text-body-2 text-medium-emphasis">{{ overview.nextCheck }}</span>
-                  </template>
-                </v-list-item>
-              </v-list>
-
-              <v-btn
-                block
-                size="small"
-                variant="text"
-                prepend-icon="mdi-refresh"
-                :loading="runtimeLoading"
-                class="mt-2"
-                @click="refreshRuntime(true)"
-              >刷新</v-btn>
+              <div class="avh-overview__row">
+                <span>下次检查</span>
+                <span class="avh-overview__value">{{ overview.nextCheck }}</span>
+              </div>
 
               <v-alert
                 v-if="runtimeError"
@@ -1217,7 +960,7 @@ onBeforeUnmount(() => {
       <v-divider vertical />
 
       <!-- 内容区 -->
-      <section class="avh-content">
+      <section ref="contentEl" class="avh-content">
         <!-- 已原生化的栏目走 Vue 组件（见 NATIVE_VIEWS）。旧内嵌应用（`ui/` iframe）2026-11-01
              删除：这张表里没有的栏目不再有兜底页面，直接给一句可照做的提示。 -->
         <component
@@ -1264,18 +1007,16 @@ onBeforeUnmount(() => {
           <v-spacer />
 
           <!-- 保存按钮跟着设置窗口走：数据台没有可保存的东西。
-               `scrapeDirty` / `actorDirty` / `notifyDirty` 是刮削两栏、演员栏、通知栏的补丁
-               （都不在草稿层的字段集合里），**四处合起来**才是完整的未保存态。
-               ⚠️ 漏一处 = 那一栏改了东西顶条不变「● 未保存」、用户以为没生效（0.9.1 实际踩过：
-               通知栏改完渠道顶条纹丝不动，因为这里只列了三处）。 -->
+               草稿还在读（`draftLoading`）时禁用：此时提交的是空草稿，会把宿主配置清空。 -->
           <v-btn
-            :color="dirty || scrapeDirty || actorDirty || notifyDirty ? 'warning' : 'primary'"
-            :variant="dirty || scrapeDirty || actorDirty || notifyDirty ? 'flat' : 'tonal'"
+            :color="dirty ? 'warning' : 'primary'"
+            :variant="dirty ? 'flat' : 'tonal'"
             prepend-icon="mdi-content-save"
             :loading="draftSaving"
+            :disabled="draftLoading"
             class="me-2"
             @click="saveAll"
-          >{{ dirty || scrapeDirty || actorDirty || notifyDirty ? '保存修改 ● 未保存' : saveButtonLabel }}</v-btn>
+          >{{ saveButtonLabel }}</v-btn>
 
           <v-btn
             variant="text"
@@ -1289,7 +1030,7 @@ onBeforeUnmount(() => {
         <v-divider />
 
         <div class="avh-settings__body">
-          <!-- 左栏：设置十栏 -->
+          <!-- 左栏：设置七栏 -->
           <nav class="avh-settings__nav">
             <v-list density="compact" nav :selected="[settingsSection]" mandatory>
               <v-list-item
@@ -1302,7 +1043,7 @@ onBeforeUnmount(() => {
               >
                 <template #append>
                   <v-icon
-                    v-if="sectionDirtyEx(item.key)"
+                    v-if="sectionDirty(item.key)"
                     icon="mdi-circle"
                     size="8"
                     color="warning"
@@ -1325,12 +1066,6 @@ onBeforeUnmount(() => {
               class="text-caption mb-3"
             >{{ draftError }}</v-alert>
 
-            <!--
-              栏目标题头（0.9.1 加）：让"进的是哪一栏"永远看得见。
-              用户报的「点『演员』页签后无任何内容」在真机上是一整片空白 —— 有这一行，
-              哪怕某个面板没渲染出来，也知道自己进的是哪一栏、该报哪一栏的 bug。
-              紧跟最后一栏的面板，标题与左栏清单同一份来源（`activeSetting`）。
-            -->
             <div class="avh-settings__head">
               <v-icon :icon="activeSetting.icon" size="18" color="primary" />
               <span class="avh-settings__title">{{ activeSetting.title }}</span>
@@ -1345,11 +1080,9 @@ onBeforeUnmount(() => {
               v-if="settingsSection === 'general'"
               :config="hostConfig"
               :enabled-known="enabledKnown"
-              :rule="ruleView"
               :api="currentApi()"
               :toast="injectedToast"
               @patch="(patch: any) => Object.assign(hostConfig, patch)"
-              @patch-rule="patchRule"
             />
 
             <SitesPanel
@@ -1367,40 +1100,13 @@ onBeforeUnmount(() => {
               :rule="ruleView"
               :policy-min-interval="checkInfo?.minIntervalMin || 0"
               :site-scope-count="ruleView.sites.length"
+              :site-options="sites"
+              :sites-loaded="sitesLoaded"
               @patch="patchRule"
             />
 
-
-            <ScrapePanel
-              v-else-if="settingsSection === 'scrape'"
-              :settings="scrapeView"
-              :api="currentApi()"
-              :toast="injectedToast"
-              @patch="patchScrape"
-            />
-
-            <ScrapeRulePanel
-              v-else-if="settingsSection === 'scrapeRule'"
-              :settings="scrapeView"
-              :plugin-id="pluginId"
-              :api="currentApi()"
-              :toast="injectedToast"
-              @patch="patchScrape"
-            />
-
-            <ActorPanel
-              v-else-if="settingsSection === 'actor'"
-              :settings="actorView"
-              :api="currentApi()"
-              :toast="injectedToast"
-              :load-error="actorLoadError"
-              @patch="patchActor"
-            />
-
             <!-- 通知栏：拿不到 `GET /notify` 的清单时传 undefined，由 NotifyPanel 自己的
-                 props 默认值兜底（`NOTIFY_CHANNEL_FALLBACK` / `NOTIFY_KIND_FALLBACK` 就写
-                 在那里）。壳这边不要再引用一份 —— 那两个常量没在本文件 import，写在模板里
-                 等于恒为 undefined（未知标识符不报错，只是静默失效）。 -->
+                 props 默认值兜底。 -->
             <NotifyPanel
               v-else-if="settingsSection === 'notify'"
               :settings="notifyView"
@@ -1442,6 +1148,7 @@ onBeforeUnmount(() => {
               :version="version"
               :plugin-id="props.pluginId"
               :source-plugin-id="props.sourcePluginId"
+              :config="hostConfig"
             />
 
             <v-alert v-else-if="!sectionHasPanel" type="warning" variant="tonal" density="compact" class="text-caption mb-3">
@@ -1454,11 +1161,11 @@ onBeforeUnmount(() => {
     </v-dialog>
 
     <!--
-      跨栏目的三个弹层（S6-7 详情/搜索，S6-8 通知）：挂在壳的根节点上，切栏目不会把已经打开的
-      浮层弄丢（老实现里 `#drawer` / `#ndrawer` / `#modal` / `#lb` 就在 `ui/index.html` 的根层级上）。
+      跨栏目的三个弹层（按需异步拆包 + 首次打开后才挂载）：
+      挂在壳的根节点上，切栏目不会把已经打开的浮层弄丢。
     -->
     <DetailDrawer
-      v-if="framePluginId"
+      v-if="framePluginId && drawerEverOpened"
       :open="drawerOpen"
       :number="drawerNumber"
       :id="drawerId"
@@ -1472,9 +1179,11 @@ onBeforeUnmount(() => {
     />
 
     <SearchDialog
-      v-if="framePluginId"
-      ref="searchDialog"
+      v-if="framePluginId && searchEverOpened"
       :open="searchOpen"
+      :keyword="searchKeyword"
+      :search-nonce="searchNonce"
+      :store="store"
       :plugin-id="framePluginId"
       :api="currentApi()"
       @close="searchOpen = false"
@@ -1487,6 +1196,7 @@ onBeforeUnmount(() => {
       「清空」走 `store.clearNotices()`；已读位点由抽屉内部上移（打开即已读）。
     -->
     <NotifyDrawer
+      v-if="notifyEverOpened"
       :open="notifyOpen"
       :notices="store.notices.value"
       :plugin-id="framePluginId"
@@ -1557,11 +1267,11 @@ onBeforeUnmount(() => {
 
 /* 顶栏搜索（老 `.searchbox`：输入框 + 紧贴的「搜索」按钮，占位符同款）。
    三段式里的中段：grow 0 / basis 420px → 固定基准宽，被两侧等宽块顶到几何中心；
-   窄弹窗里可一路缩到 200px（工具条本身是 nowrap 的 flex，始终单行不换行）。 */
+   窄弹窗里可一路缩到 200px（工具条本身是 nowrap 的 flex，始终单行不换行）。
+   「搜索」按钮在 `#append-inner` 里，与输入框同一层描边、同高。 */
 .avh-searchbox {
   display: flex;
   align-items: center;
-  gap: 6px;
   flex: 0 1 420px;
   min-width: 200px;
   margin-right: 0;
@@ -1572,24 +1282,37 @@ onBeforeUnmount(() => {
   min-width: 120px;
 }
 
-/* 顶栏「🔔 通知」那颗按钮：老实现是 `.ghost`（`white-space:nowrap` + 12px 字号），
-   不换行才不会在窄弹窗里折成两行。 */
+/* `#append-inner` 默认上下留白会把按钮顶偏，这里让它与输入行垂直居中 */
+.avh-searchbox__input :deep(.v-field__append-inner) {
+  align-items: center;
+  padding-top: 0;
+}
+
+.avh-searchbox__btn {
+  margin-inline-start: 4px;
+}
+
+/* 顶栏通知按钮：图标化后与右侧「关闭」同一风格；角标绝对定位到右上角。 */
 .avh-bell {
+  position: relative;
   white-space: nowrap;
 }
 
-/* 未读角标：照抄老 `.bellbadge`（圆角胶囊、11px、左侧 6px 间距、最小宽 16px）。
+/* 未读角标：胶囊红点，数字用等宽数字避免位数变化时抖动。
    老实现用 `.zero{display:none}` 在 0 时隐藏，这里等价地 `v-if="notifyUnread() > 0"` 不渲染。 */
 .avh-bellbadge {
+  position: absolute;
+  top: 4px;
+  right: 2px;
   display: inline-block;
-  margin-left: 6px;
-  padding: 0 6px;
   min-width: 16px;
+  padding: 0 4px;
   border-radius: 999px;
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 10px;
+  line-height: 15px;
   text-align: center;
-  color: #fff;
+  font-variant-numeric: tabular-nums;
+  color: rgb(var(--v-theme-on-error));
   background: rgb(var(--v-theme-error));
 }
 
@@ -1691,26 +1414,93 @@ onBeforeUnmount(() => {
   padding: 4px 10px 8px;
 }
 
-/* 行高从 40px 收到 ~25px：7 行 + 分割线才装得进窄栏。
-   只压 `padding-block` 没用（内容行高仍撑着），所以 `min-height` 也归零，
-   由「标题行 21px + 上下各 2px」决定行高 —— 216px 窄栏里 7 行刚好排满。 */
-.avh-overview :deep(.v-list-item) {
-  min-height: 0;
-  padding-block: 2px;
+/*
+ * 2×2 指标格（Bento Mini-Grid）：上=等宽数字，下=弱化标签；整格可点，点一下切到对应栏目。
+ * 用 `<button>` 而不是 `div`：键盘可聚焦、回车/空格可用，且不需要额外的 role。
+ */
+.avh-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
 }
 
-.avh-overview :deep(.v-list-item-title) {
+.avh-metric {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--avh-border);
+  border-radius: var(--avh-radius-md);
+  background: var(--avh-surface-subtle);
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 0.18s var(--avh-ease), background 0.18s var(--avh-ease);
+}
+
+.avh-metric:hover {
+  border-color: var(--avh-border-hover);
+}
+
+.avh-metric:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 1px;
+}
+
+.avh-metric__num {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.avh-metric__label {
+  font-size: 11px;
   line-height: 1.3;
+  color: rgba(var(--v-theme-on-surface), 0.55);
 }
 
-/* 标题列（1fr，长标题仍是 ellipsis）与数值列之间留一点缝，别贴在一起 */
-.avh-overview :deep(.v-list-item__content) {
-  padding-inline-end: 6px;
+/* 有待确认任务时高亮 warning，有下载时高亮 primary —— 与左栏角标同一套语义色 */
+.avh-metric--warn .avh-metric__num {
+  color: rgb(var(--v-theme-warning));
 }
 
-/* 数值一律不换行：「待确认任务 12」这类行一折行，7 行就把窄栏撑散了 */
-.avh-overview :deep(.v-list-item__append) {
+.avh-metric--primary .avh-metric__num {
+  color: rgb(var(--v-theme-primary));
+}
+
+/* 辅助状态两行：标签在左、值在右，值不换行 */
+.avh-overview__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: rgba(var(--v-theme-on-surface), 0.55);
+}
+
+.avh-overview__value {
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 缓存占用比例条：细、圆角、随主题色 */
+.avh-cachebar {
+  height: 4px;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: rgba(var(--v-theme-on-surface), 0.08);
+  overflow: hidden;
+}
+
+.avh-cachebar__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: rgb(var(--v-theme-primary));
+  transition: width 0.3s var(--avh-ease);
 }
 
 /*
@@ -1789,24 +1579,152 @@ onBeforeUnmount(() => {
   color: rgba(var(--v-theme-on-surface), 0.5);
 }
 
+/*
+ * 响应式两档断点。
+ *
+ * 中等视口（769–1100px，笔记本 150% 缩放或分屏窗口）：**保持左右双栏横向并排、不折行**。
+ * 原来的 `flex-wrap: wrap` 会让左栏独占第一行并撑高约 480px，把内容区顶出定高容器
+ * （`.avh-console` 是 `overflow: hidden`），表现为内容整块消失。这里改为收窄左栏、
+ * 收起标题里的次要装饰，把宽度留给内容区。
+ */
 @media (max-width: 1100px) {
   .avh-body {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
   }
 
-  /* 窄屏降级：左栏不再钉 216px，交给 flex 分配（`.avh-side` 已随右栏一起删除） */
   .avh-nav {
-    flex: 1 1 auto;
-    max-width: none;
-  }
-
-  .avh-settings__body {
-    flex-wrap: wrap;
+    flex: 0 0 180px;
+    max-width: 180px;
   }
 
   .avh-settings__nav {
+    flex: 0 0 160px;
+    max-width: 160px;
+  }
+
+  /* 版本号是装饰性信息，窄视口优先保证搜索框与右侧按钮不挤压 */
+  .avh-title .text-caption {
+    display: none;
+  }
+}
+
+/*
+ * 窄屏 / 移动端（≤768px）：顶栏两行、左栏改为顶部胶囊横条、内容区吃满剩余高度。
+ * 定高模型不变（仍由根盒子定高 + 内容区内部滚动消化），只把 78vh 放宽到 86vh。
+ */
+@media (max-width: 768px) {
+  .avh-console {
+    height: 86vh;
+  }
+
+  /* 顶栏两行：第一行标题 + 通知 + 关闭，第二行全宽搜索框 */
+  .avh-topbar {
+    height: auto;
+  }
+
+  .avh-topbar :deep(.v-toolbar__content) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    height: auto;
+    padding-block: 4px;
+  }
+
+  .avh-topbar__left,
+  .avh-topbar__right {
     flex: 1 1 auto;
+  }
+
+  .avh-searchbox {
+    order: 3;
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  /* 左栏变为顶部紧凑横条：栏目横向滚动，概况卡片折叠，「打开设置」钉在尾端 */
+  .avh-body {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    padding: 8px;
+    gap: 8px;
+  }
+
+  .avh-body > .v-divider--vertical {
+    display: none;
+  }
+
+  .avh-nav {
+    flex: 0 0 auto;
+    width: 100%;
     max-width: none;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    overflow: hidden;
+  }
+
+  .avh-nav__scroll {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .avh-nav__scroll > .v-list {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0;
+  }
+
+  .avh-nav__scroll :deep(.v-list-subheader) {
+    display: none;
+  }
+
+  .avh-nav__scroll :deep(.v-list-item) {
+    flex: 0 0 auto;
+    width: auto;
+    border-radius: 999px;
+  }
+
+  /* 运行概况在窄屏收起：7 行信息会把横条撑成两屏 */
+  .avh-overview {
+    display: none;
+  }
+
+  .avh-nav__switch {
+    margin-top: 0;
+    flex: 0 0 auto;
+    width: auto;
+  }
+
+  .avh-content {
+    flex: 1 1 0;
+    min-height: 0;
+    padding-inline: 0;
+  }
+
+  /* 设置窗口：左栏同样改为纵向排列，右栏吃满剩余高度 */
+  .avh-settings__body {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    padding: 8px;
+    gap: 8px;
+  }
+
+  .avh-settings__body > .v-divider--vertical {
+    display: none;
+  }
+
+  .avh-settings__nav {
+    flex: 0 0 auto;
+    max-width: none;
+  }
+
+  .avh-settings__content {
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: none;
+    padding-inline: 0;
   }
 }
 </style>

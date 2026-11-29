@@ -13,6 +13,8 @@ export interface RuleState {
   res: string
   mustCnsub: boolean
   preferUncensored: boolean
+  /** AI 破解（`-LTX` / `-LXT` 等）资源优先；与 `preferUncensored` 互斥取一（后端 `scoring.py`）。 */
+  preferAiUncensored: boolean
   allow4k: boolean
   minSeeders: number
   /** 搜索范围站点；空数组 = 全部已配置站点。 */
@@ -20,20 +22,22 @@ export interface RuleState {
   /** 优先站点：先搜这些站，命中即停（顺序有意义）。 */
   prefSites: string[]
   btFallback: boolean
+  /** Avdb 本地磁力库开关（1.0.1-beta.1）：地址/令牌在 avdbUrl/avdbApiKey。 */
+  avdbEnabled: boolean
+  avdbUrl: string
+  avdbApiKey: string
+  /** 资源源顺序（`pt`/`avdb`/`javdb`，顺序有意义）；缺项由后端 `_source_order()` 补尾。 */
+  sourceOrder: string[]
+  /** 破解关键字词表（1.0.1-beta.1 合并旧线 FEAT-01）：命中 +24，压过泛破解 +14。 */
+  crackKeywords: string[]
+  /** 词表硬门槛：开 = 没命中词表的候选直接淘汰。 */
+  requireCrackKeyword: boolean
   trigger: 'notify' | 'auto'
   maxPerDay: number
   minIntervalMin: number
   savePath: string
   category: string
   downloader: string
-  /** ---- 破解关键字词表（FEAT-20261120-01）：命中 +24 压过泛破解 +14，词表空=旧行为 ---- */
-  /** 词表（原样回显，匹配时去空白去重、ASCII 词按词边界）。 */
-  crackKeywords?: string[]
-  /** 硬门槛：词表非空且开着时，未命中直接淘汰；默认关。 */
-  requireCrackKeyword?: boolean
-  /** ---- JavDB 登录（2026-11-20：面板账密代登，明文存 rule kv，界面 password 框）---- */
-  javdbUser?: string
-  javdbPass?: string
 }
 
 /** 站点条目（`/bootstrap` 的 `sites`，来自后端 `SiteSearcher.describe()`）。 */
@@ -76,6 +80,8 @@ export interface HostConfigDraft {
 
 /** `/bootstrap` 里用得到的字段（`cacheSize*` 与 `check` 是后端正在补的，取不到就 `—`）。 */
 export interface BootstrapLike {
+  rev?: string
+  unchanged?: boolean
   enabled?: boolean
   sites?: unknown
   defaultRule?: unknown
@@ -110,23 +116,24 @@ export const RULE_FALLBACK: RuleState = {
   res: '1080p',
   mustCnsub: false,
   preferUncensored: true,
+  preferAiUncensored: true,
   allow4k: true,
   minSeeders: 3,
   sites: [],
   prefSites: ['馒头', 'Rousi'],
   btFallback: true,
+  avdbEnabled: false,
+  avdbUrl: '',
+  avdbApiKey: '',
+  sourceOrder: ['pt', 'avdb', 'javdb'],
+  crackKeywords: [],
+  requireCrackKeyword: false,
   trigger: 'notify',
   maxPerDay: 6,
   minIntervalMin: POLICY_MIN_INTERVAL_MIN,
   savePath: '',
   category: 'avi',
   downloader: '',
-  // 破解关键字词表（FEAT-20261120-01）：sameRule 按这份的键集合做脏比较。
-  crackKeywords: [],
-  requireCrackKeyword: false,
-  // JavDB 登录账密（面板代登用；明文与 Emby token 同级，界面 password 框 + 注明）
-  javdbUser: '',
-  javdbPass: '',
 }
 
 export function str(value: unknown, fallback = ''): string {
@@ -167,6 +174,23 @@ function bool(value: unknown, fallback: boolean): boolean {
 }
 
 /**
+ * 开关归一：与后端 `projection.pick_bool()` 同口径。
+ *
+ * `null` / `undefined` / 空串（缺键）回落 `fallback`；布尔原样返回；数字按真假；
+ * 文本只认 `false` / `0` / `off` / `no` / `none` 与 `true` / `1` / `on` / `yes`，
+ * 其余无法识别的文本同样回落 `fallback`。
+ */
+export function pickBool(value: unknown, fallback: boolean): boolean {
+  if (value === null || value === undefined || value === '') return fallback
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'number') return value !== 0
+  const text = String(value).trim().toLowerCase()
+  if (text === 'false' || text === '0' || text === 'off' || text === 'no' || text === 'none') return false
+  if (text === 'true' || text === '1' || text === 'on' || text === 'yes') return true
+  return fallback
+}
+
+/**
  * 数字归一：非数字回落兜底；`floor` 为真时取整（整数型字段）。
  * `min` 用来挡住负数（如「做种数下限」不该是负的）。
  */
@@ -186,6 +210,9 @@ export function toRuleState(raw: unknown): RuleState {
     res: res === '2160p' || res === 'only4k' || res === '1080p' ? res : RULE_FALLBACK.res,
     mustCnsub: bool(src.mustCnsub, RULE_FALLBACK.mustCnsub),
     preferUncensored: bool(src.preferUncensored, RULE_FALLBACK.preferUncensored),
+    // 缺键回落 `true`（后端 `DEFAULT_RULE` 同值）；`false` / `'0'` / `'off'` 这类字符串布尔
+    // 也必须归到关闭，否则老配置里存成 `"0"` 的开关会在界面上显示成打开。
+    preferAiUncensored: pickBool(src.preferAiUncensored, RULE_FALLBACK.preferAiUncensored),
     allow4k: bool(src.allow4k, RULE_FALLBACK.allow4k),
     minSeeders: num(src.minSeeders, RULE_FALLBACK.minSeeders, true, 0),
     // 「缺这个键」与「用户清空了列表」是两回事（0.9.3 D2 的测试查出来的）：
@@ -194,6 +221,14 @@ export function toRuleState(raw: unknown): RuleState {
     sites: Array.isArray(src.sites) ? strList(src.sites) : RULE_FALLBACK.sites,
     prefSites: Array.isArray(src.prefSites) ? strList(src.prefSites) : RULE_FALLBACK.prefSites,
     btFallback: bool(src.btFallback, RULE_FALLBACK.btFallback),
+    avdbEnabled: bool(src.avdbEnabled, RULE_FALLBACK.avdbEnabled),
+    avdbUrl: str(src.avdbUrl, RULE_FALLBACK.avdbUrl),
+    avdbApiKey: str(src.avdbApiKey, RULE_FALLBACK.avdbApiKey),
+    sourceOrder: Array.isArray(src.sourceOrder)
+      ? strList(src.sourceOrder).filter(name => name === 'pt' || name === 'avdb' || name === 'javdb')
+      : RULE_FALLBACK.sourceOrder,
+    crackKeywords: Array.isArray(src.crackKeywords) ? strList(src.crackKeywords) : RULE_FALLBACK.crackKeywords,
+    requireCrackKeyword: bool(src.requireCrackKeyword, RULE_FALLBACK.requireCrackKeyword),
     trigger: str(src.trigger) === 'auto' ? 'auto' : 'notify',
     // 限流参数不由界面放宽：每日上限封顶政策值 6（后端 `merge_rule()` 还会再夹一道），
     // 间隔拿不到就把政策固定值原样带回去。
@@ -203,15 +238,6 @@ export function toRuleState(raw: unknown): RuleState {
     savePath: str(src.savePath, RULE_FALLBACK.savePath),
     category: str(src.category, RULE_FALLBACK.category),
     downloader: str(src.downloader, RULE_FALLBACK.downloader),
-    // 破解关键字词表：与后端 `scoring.clean_keywords()` 同口径（去空白去重）；
-    // 未给键回落空数组 = 旧行为。
-    crackKeywords: Array.isArray(src.crackKeywords)
-      ? strList(src.crackKeywords).filter((word, index, list) =>
-          list.findIndex(item => item.toLowerCase() === word.toLowerCase()) === index)
-      : [],
-    requireCrackKeyword: bool(src.requireCrackKeyword, false),
-    javdbUser: str(src.javdbUser, ''),
-    javdbPass: str(src.javdbPass, ''),
   }
 }
 

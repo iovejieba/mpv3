@@ -16,7 +16,7 @@
  * | 保存路径行 `savePath` ＋（有 `added` 时）` · added`，无条件渲染 | 同（空串也保留那一行） |
  * | 进度 `Math.max(0, Math.min(100, Number(progress) || 0))` → `width:{pct}%` | 同 |
  * | 状态文案 `q.state === 'done' ? '已下载' : '下载中…'`；进度条 `bar.done` 换绿 | 老实现那两句现在只剩「下载中…」（只画在下载中那一节）；完成条目按 §5.3 不再画百分比/状态/进度条，所以 `.bar.done` 那条绿色规则已随之下线 |
- * | 空态 `下载队列为空<br>在「任务」页挑好候选点「下载」，进度在这里看` | `EmptyState`，文案逐字一致（含 `<br>`；**队列整体为空**时才是它，某一节为空只画一行小字提示） |
+ * | 空态 `下载队列为空<br>在「任务」页挑好候选点「下载」，进度在这里看` | `EmptyState` 一行 `暂无进行中的下载`（**队列整体为空**时才是它，某一节为空只画一行小字提示） |
  * | 封面 `imgWithPlaceholder(q.thumb,'无图')`；`applyThumb` 补到就地换图 | `common/Thumb.vue`（`variant="tposter"`）＋ `common.queueThumb`／`queueMissingThumbs` 串行补图，**只回填不重绘**（`filledThumbs` 变了只换 `<img>` 的 src） |
  * | `queueMissingThumbs(S.queue)`（每轮最多 3 个、补过的番号不再排队） | 同（`common.queueMissingThumbs`），队列每次变化补一轮 |
  * | 轮询：`startTaskPolling()` 每 5 秒 `loadTasks(false)`，靠 `S.view` 是 tasks 或 downloads 判断"只在任务/下载页" | 本视图挂载且 `document.visibilityState === 'visible'` 时每 5 秒 `store.refreshTasks(true)`；**卸载或不可见即停**（不会在别的栏目里偷偷轮询） |
@@ -34,10 +34,12 @@
  * 「下载中」= 上面这套（队列 + 旧快照的完成节），「下载历史」= 原第七栏 `HistoryView`
  * （插件下载过的番号台账，见 `docs/AVHelper-下载历史设计.md`）。两件事本来就同源
  * （历史 = 队列里完成的那些），合成一栏后左栏省下一格给新的「已入库的番号」。
- * 两条与之配套的规矩：
- * - **历史页签一旦打开就留在 DOM 里**（`v-show` 而不是 `v-if`）：用户可能在那里搜索/看
- *   「只看不在库」，切回下载中再切回来不该把筛选和滚动位置清掉；
- * - **只在「下载中」页签里轮询**：5 秒一次的进度轮询是为进度条服务的，看历史时白打
+ * 三条与之配套的规矩：
+ * - **历史页签一旦打开就留在 DOM 里**（`v-show` 而不是 `v-if`）：用户可能在那里搜索、开着
+ *   「只看未入库」，切回下载中再切回来不该把筛选与滚动位置清掉；
+ * - **从「下载中」切回已挂载的「下载历史」时静默刷新**（`historyRef.reload()`）：刚完成并
+ *   写入台账的条目无需手动刷新即可呈现，且不重置搜索词、筛选开关与滚动位置；
+ * - **只在「下载中」页签里轮询**：5 秒一次的进度轮询是为进度条服务的，看历史时重复请求
  *   `/tasks` 没有意义（`syncPolling()`）。
  *
  * **v4 刮削线（0.7.0）在本栏加的两样**（都在「下载中」页签里，`QueueItem` 之外的字段全部可选读）：
@@ -48,7 +50,7 @@
  *   （数据来自 `badge` 或 `version_tags`，与 `LibraryView` 同一口径；**缺字段整颗不渲染**）。
  *
  * 刻意**不做**（老实现也没有，别顺手加）：
- * - 没有行内动作（取消下载 / 重试 / 打开目录）：老下载页只有 `↻ 刷新进度` 一个按钮；
+ * - 行内动作只有后端既有出口：「取消下载」「换资源 / 重选资源」「不要了」「移除」，没有打开目录这类本地操作；
  * - 不渲染 `item.category` / `item.hash` / `item.downloader` / `item.id`：老 `queueRow` 没用它们；
  * - 不在节内重排：两节各自的顺序仍是 `S.queue` 的原样顺序（老实现不过滤，这里只按 `state` 一刀切）；
  * - 不在轮询里刷右栏「运行概况」：老 `loadTasks` 只重画自己（`renderPills` 是本地计数、不发请求），
@@ -83,6 +85,16 @@ const props = withDefaults(
 )
 
 const t = hostToast(props.toast as any)
+
+/**
+ * 本视图发出的事件。
+ *
+ * `openMovie`：点行内的小封面或番号 → 壳打开影片详情抽屉；历史页签（`HistoryView`）
+ * 的同一事件也由本视图原样上抛（它是本视图的子组件，壳只挂在数据台视图这一层）。
+ */
+const emit = defineEmits<{
+  (event: 'openMovie', payload: { number: string; id: string }): void
+}>()
 
 /**
  * 宿主要求复用的确认弹窗；拿不到注入时 `useHostConfirm` 内部降级 `window.confirm`。
@@ -158,9 +170,20 @@ const tab = ref<TabKey>('active')
  */
 const historyMounted = ref(false)
 
+/**
+ * 历史页签的组件引用：从「下载中」切回已挂载的「下载历史」时调用其 `reload()`
+ * 静默刷新台账（`HistoryView` 以 `defineExpose` 暴露该方法）。
+ */
+const historyRef = ref<InstanceType<typeof HistoryView> | null>(null)
+
 function pickTab(key: TabKey): void {
+  const switching = key === 'history' && tab.value === 'active'
+  const mounted = historyMounted.value
   tab.value = key
-  if (key === 'history') historyMounted.value = true
+  if (key !== 'history') return
+  historyMounted.value = true
+  // 首次挂载由 `HistoryView` 的 `onMounted` 读取，这里只对已挂载的页签补一次静默刷新。
+  if (switching && mounted) void historyRef.value?.reload()
 }
 
 /** 队列原样取（老实现直接 `S.queue.map(queueRow)`，不过滤、不排序）。 */
@@ -324,6 +347,22 @@ function thumbOf(item: QueueItem): string {
 /** 这一行的显示名（番号优先，其次片名/种子站点，最后兜底）。 */
 function labelOf(item: QueueItem): string {
   return String(item.number || (item as RowExtra).title || item.site || '这条下载')
+}
+
+/**
+ * 点这一行的小封面或番号：打开影片详情抽屉。
+ *
+ * 番号为空时不发事件（队列行的番号是必给字段，走到这里说明数据异常）。
+ */
+function openMovie(item: QueueItem): void {
+  const number = String(item.number || '')
+  if (!number) return
+  emit('openMovie', { number, id: '' })
+}
+
+/** 历史页签里点小封面或番号：载荷原样上抛给壳（本视图不解析番号与 id）。 */
+function onOpenMovie(payload: { number: string; id: string }): void {
+  emit('openMovie', payload)
 }
 
 /**
@@ -535,14 +574,16 @@ onBeforeUnmount(() => {
             <span v-if="hasBadge(item)" class="avh-vbadge">{{ versionBadgeOf(item) }}</span>
             <div class="avh-q__hd">
               <Thumb
-                class="avh-q__poster"
+                class="avh-q__poster avh-q__open"
                 variant="tposter"
                 :src="thumbOf(item)"
                 alt="无图"
                 :plugin-id="pluginId"
+                title="打开影片详情"
+                @click="openMovie(item)"
               />
               <div class="avh-q__main">
-                <div class="avh-q__no">{{ item.number || '' }}</div>
+                <div class="avh-q__no avh-q__open" title="打开影片详情" @click="openMovie(item)">{{ item.number || '' }}</div>
                 <!--
                   影片标题（读侧统一投影给的 `title`，2026-10-15 加）：同一部片在榜单/历史/
                   库页显示的都是它，下载页以前只有番号 —— 那正是"四个界面五花八门"的一处。
@@ -564,7 +605,7 @@ onBeforeUnmount(() => {
                   size="x-small"
                   color="error"
                   :loading="isPending('cancel', item)"
-                  @click="cancelDownload(item)"
+                  @click.stop="cancelDownload(item)"
                 >取消下载</v-btn>
               </div>
             </div>
@@ -583,7 +624,6 @@ onBeforeUnmount(() => {
         -->
         <div v-if="failedRows.length" class="avh-downloads__secttl">
           <span>下载失败（{{ failedRows.length }}）</span>
-          <span class="avh-downloads__secttl-note">在「任务」页可重新挑种下载</span>
         </div>
 
         <template v-if="failedRows.length">
@@ -596,14 +636,16 @@ onBeforeUnmount(() => {
             <span v-if="hasBadge(item)" class="avh-vbadge">{{ versionBadgeOf(item) }}</span>
             <div class="avh-q__hd">
               <Thumb
-                class="avh-q__poster"
+                class="avh-q__poster avh-q__open"
                 variant="tposter"
                 :src="thumbOf(item)"
                 alt="无图"
                 :plugin-id="pluginId"
+                title="打开影片详情"
+                @click="openMovie(item)"
               />
               <div class="avh-q__main">
-                <div class="avh-q__no">
+                <div class="avh-q__no avh-q__open" title="打开影片详情" @click="openMovie(item)">
                   {{ item.number || '' }}
                   <v-chip size="x-small" color="error" variant="tonal" class="ms-1">下载失败</v-chip>
                 </div>
@@ -612,6 +654,14 @@ onBeforeUnmount(() => {
                 <div class="avh-q__hint avh-q__path" :title="failReasonOf(item)">
                   失败原因：{{ failReasonOf(item) }}
                 </div>
+              </div>
+              <div class="avh-q__right">
+                <v-btn
+                  variant="tonal"
+                  size="x-small"
+                  :loading="isPending('return', item)"
+                  @click.stop="returnDownload(item)"
+                >重选资源</v-btn>
               </div>
             </div>
           </div>
@@ -631,7 +681,6 @@ onBeforeUnmount(() => {
         <template v-if="canceledRows.length">
           <div class="avh-downloads__secttl">
             <span>已取消（{{ canceledRows.length }}）</span>
-            <span class="avh-downloads__secttl-note">选「换资源」重新挑，或「不要了」彻底取消</span>
           </div>
 
           <div
@@ -643,14 +692,16 @@ onBeforeUnmount(() => {
             <span v-if="hasBadge(item)" class="avh-vbadge">{{ versionBadgeOf(item) }}</span>
             <div class="avh-q__hd">
               <Thumb
-                class="avh-q__poster"
+                class="avh-q__poster avh-q__open"
                 variant="tposter"
                 :src="thumbOf(item)"
                 alt="无图"
                 :plugin-id="pluginId"
+                title="打开影片详情"
+                @click="openMovie(item)"
               />
               <div class="avh-q__main">
-                <div class="avh-q__no">
+                <div class="avh-q__no avh-q__open" title="打开影片详情" @click="openMovie(item)">
                   {{ item.number || '' }}
                   <v-chip size="x-small" variant="tonal" class="ms-1">已取消</v-chip>
                 </div>
@@ -666,20 +717,20 @@ onBeforeUnmount(() => {
                 variant="tonal"
                 size="small"
                 :loading="isPending('return', item)"
-                @click="returnDownload(item)"
+                @click.stop="returnDownload(item)"
               >换资源</v-btn>
               <v-btn
                 variant="text"
                 size="small"
                 color="error"
                 :loading="isPending('discard', item)"
-                @click="discardDownload(item)"
+                @click.stop="discardDownload(item)"
               >不要了</v-btn>
               <v-btn
                 variant="text"
                 size="small"
                 :loading="isPending('drop', item)"
-                @click="dropCanceledRow(item)"
+                @click.stop="dropCanceledRow(item)"
               >移除</v-btn>
             </div>
           </div>
@@ -687,11 +738,10 @@ onBeforeUnmount(() => {
       </template>
 
       <!--
-        队列整体为空时的空态：**只留指路**（2026-10-15 精简）。
-        完成条目会被后端写进台账并**从队列摘掉**，所以"没有任何下载在进行"时这一页永远是空的
-        —— 不告诉用户"完成的在下载历史里"，那个页签就等于藏起来了，所以第三句保留。
+        队列整体为空时的空态：只留一句结论（指路文字已按用户要求删除）。
+        完成条目会被后端写进台账并**从队列摘掉**，所以"没有任何下载在进行"时这一页永远是空的。
       -->
-      <EmptyState v-else text="下载队列为空<br>在「任务」页挑好候选点「下载」，进度在这里看<br>完成的下载在「下载历史」页签" />
+      <EmptyState v-else text="暂无进行中的下载" />
     </template>
 
     <!--
@@ -700,10 +750,12 @@ onBeforeUnmount(() => {
     -->
     <HistoryView
       v-if="historyMounted"
+      ref="historyRef"
       v-show="tab === 'history'"
       :api="props.api"
       :plugin-id="props.pluginId"
       :toast="props.toast"
+      @open-movie="onOpenMovie"
     />
   </div>
 </template>
@@ -762,12 +814,6 @@ onBeforeUnmount(() => {
   font-size: 12px;
   letter-spacing: 0.4px;
   color: rgba(var(--v-theme-on-surface), 0.5);
-}
-
-/* 小节标题右侧那句指路（契约 §5.3）：靠右、不参与标题的字距，免得挤成标题的一部分 */
-.avh-downloads__secttl-note {
-  margin-left: auto;
-  letter-spacing: 0;
 }
 
 /* 对齐 `.q`：卡片底色 + 描边 + 10px 圆角。
@@ -863,6 +909,20 @@ onBeforeUnmount(() => {
 .avh-q__no {
   font-size: 14px;
   font-weight: 600;
+}
+
+/* 小封面与番号是打开详情抽屉的入口：指针与悬停主色过渡 */
+.avh-q__open {
+  cursor: pointer;
+  transition: color 0.18s var(--avh-ease), border-color 0.18s var(--avh-ease);
+}
+
+.avh-q__poster.avh-q__open:hover {
+  border-color: var(--avh-border-hover);
+}
+
+.avh-q__no.avh-q__open:hover {
+  color: rgb(var(--v-theme-primary));
 }
 
 .avh-q__hint {

@@ -7,14 +7,14 @@
  *
  * | 老实现 | 这里 |
  * | --- | --- |
- * | `openMovie(number, id)`：`CURSOR.number !== number` 时清 `CURSOR.id`；有 id 就写；`detailFresh = number`；`openDrawer('影片详情 · '+number, '')`；标题栏显示「↻ 重新抓取」 | `open(number, id)` 同一顺序；`open` 为真时抽屉滑出，标题栏那两颗按钮（重新抓取 / 关闭）常驻 |
+ * | `openMovie(number, id)`：`CURSOR.number !== number` 时清 `CURSOR.id`；有 id 就写；`detailFresh = number`；`openDrawer('影片详情 · '+number, '')`；标题栏显示「↻ 重新抓取」 | `syncCursor(number, id)` 同一顺序；`open` 为真时抽屉滑出，标题栏以番号为主标题（旁附复制按钮），右侧「重新抓取 / 关闭」两颗图标按钮常驻 |
  * | `paintDetail(number)`：命中缓存直接画 → 错误条目画 `errHtml(entry.error,'data-act="detail-retry"')` → 否则 `skeletonHtml(number)` + `GET plugin/detail?number=&id=` | 同一个三分支：`entry && !error` 画正文、`entry.error` 画 `ErrorState`、无条目画骨架并自动发同一次请求 |
  * | 详情抓失败：`toast('详情抓取失败', r.message \|\| '抓取失败，请稍后重试','warn')` + `put(key,{error})` | 同一句话拆成 `t.warning` + `t.info`（宿主 toast 只有单行正文，写法照 S6 各视图） |
  * | `detailTopIfFresh(number)`：**刚打开**的那一部首帧画完把抽屉滚回顶部（长图回填 / 重新抓取的重绘不动用户的滚动位置） | `scrollTopIfFresh()` 同一条守卫（模块级 `freshNumber`），在 `nextTick` 后与详情回来后各调一次 |
  * | `skeletonHtml(number)`：拿 `findMovie(number)` 的列表数据先画封面/番号/发行/演员 ＋「⏳ 正在抓取影片详情（预览图与磁力随后填充）…」 | 同一个骨架（封面走 `Thumb`，文案逐字一致） |
  * | `detailHtml`：`hero`（封面 + `h2` 番号 + `librow` ＋ 演员行 ＋ `kv` ＋ `acts`）／`预览图（n 张）`／`磁力链接（n 条）`／长图容器 | 同一字段、同一顺序、同一句话（见模板注释） |
  * | `magnetListHtml`：`mn` 种子名、`mh` 里 `中字/无中字`＋`高清`＋`大小` 三个 tag、`magnet:?xt=urn:btih:<hash>` 直链、右侧「⬇ 下载」 | 同（按钮文案 `⬇ 下载`，提交中 `⏳ 提交中…`，成功 `✅ 已提交`） |
- * | `dlMagnet`：`POST plugin/magnet-download {number,hash,name}`；失败 `toast('下载失败', msg \|\| '请检查下载器配置','warn')` 并把按钮复原；成功 `toast('已提交下载', msg \|\| '进度见「下载」页','ok')` | 同一对文案；失败复原按钮、成功停在 `✅ 已提交`（老实现同样不复位）；成功后请壳刷新右栏概况（老实现 `renderPills()`） |
+ * | `dlMagnet`：`POST plugin/magnet-download {number,hash,name}`；失败 `toast('下载失败', msg \|\| '请检查下载器配置','warn')` 并把按钮复原；成功 `toast('已提交下载', msg \|\| '进度见「下载」页','ok')` | 同一对文案；失败复原按钮、成功停在 `✅ 已提交`（老实现同样不复位）；成功后请壳刷新右栏概况（老实现 `renderPills()`）。**0.9.6**：按钮态按 `<番号>#<hash>` 记，换一部片互不影响（此前裸 hash 会把状态串到别的片上） |
  * | `bindDetail` 的演员行点击：`closeAll(); openActor(name)` | `emit('openActor', name)` —— 抽屉自己关，再由壳切到「我的演员」栏并打开该演员 |
  * | `#btnPtSearch`：老 `ptSearch(number, mv.actor, mv.thumb, btn)`（老 `views/tasks.js`：**只搜种**、后台落进任务列表、底部一条 hint） | **0.6.0 改了语义**：按钮文案「⬇ 下载该影片」，走 `store.acquireMovie()` → `POST /tasks/acquire`，由后端按规则当场决定直接下单还是落待确认；提示语由后端 `toasts` 给（见下面"与老实现的行为差异"第 2 条） |
  * | `#btnSubNum`：`subscribeNumber(number)` | `store.subscribeNumber(number)`，成功 `t.success('订阅已创建')` + `t.info(number)` |
@@ -48,6 +48,8 @@ import ErrorState from '../common/ErrorState.vue'
 import Thumb from '../common/Thumb.vue'
 import Lightbox from './Lightbox.vue'
 import { hostToast, type PluginApi } from '../../composables/usePluginApi'
+import { splitActorName } from '../../composables/actorName'
+import { createLibraryRefresher } from '../../composables/libraryRefresh'
 import { playBottomToasts, pushBottomToast } from '../../composables/bottomToast'
 import { cssUrl } from '../../composables/cssUrl'
 import { safeUrl } from '../../composables/safeUrl'
@@ -61,6 +63,14 @@ import {
   setLongUrl,
 } from '../../composables/detailCache'
 import { rankCache } from '../../composables/discoverCache'
+import {
+  loadWashMode,
+  saveWashMode,
+  squareOf,
+  submitPtDownload,
+  type PtTorrent,
+  type WashMode,
+} from '../../composables/ptSquareCache'
 import type { PluginStore } from '../../composables/usePluginStore'
 import type { FavActor } from '../../composables/storeTypes'
 
@@ -110,6 +120,10 @@ onMounted(() => document.addEventListener('keydown', onKeydown, true))
 onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown, true))
 
 const t = hostToast(props.toast as any)
+const { isRefreshing: isLibraryRefreshing, refreshItem: refreshLibraryItem } = createLibraryRefresher(
+  () => props.api,
+  t,
+)
 
 /** 老 `IMG_FALLBACK`（`ui/ui/image.js`）：兜底图上写着「图片加载失败」。 */
 const IMG_FALLBACK =
@@ -244,12 +258,6 @@ function findFav(name: string): FavActor | null {
   return list.filter(item => String(item.name || '') === name)[0] || null
 }
 
-/** 「☆ 收藏该演员」那颗按钮的当前态：老 `faved = mv.actor ? !!findFav(mv.actor) : false`。 */
-const faved = computed(() => {
-  const actor = String(movie.value.actor || '')
-  return actor ? !!findFav(actor) : false
-})
-
 /**
  * 演员行（老 `detailHtml` 的 `.actorchips`）：
  * `actors` 非空就逐个画；否则退到 `mv.actor` 一个；再没有就一句「未识别到演员」。
@@ -260,26 +268,59 @@ interface ActorChip {
   avatar: string
   /** 自定义备注（BRIEF §3）：空串 = 不画那一行。 */
   alias: string
+  /** 主位名字：`zh || name`。 */
+  primaryName: string
+  /** 辅位名字：中文名与原名不同时才取原名，同名为空串。 */
+  secondaryName: string
+}
+
+/**
+ * 主位 / 辅位的判据在 `composables/actorName.ts`（与 `ActorRow.vue`、`ActorsView.vue` 同一份）：
+ * 主位 = `zh || name`；辅位 = `zh` 非空且与原名不同时才取原名，否则为空串 ——
+ * 汉字艺名（如「河北彩花」）的原名与中文名相同时绝不重复画第二行。
+ */
+function displayNames(name: string, zh: string): { primaryName: string; secondaryName: string } {
+  const names = splitActorName(name, zh)
+  return { primaryName: names.primary, secondaryName: names.secondary }
 }
 
 const actorChips = computed<ActorChip[]>(() => {
   if (actors.value.length) {
-    return actors.value.map(item => ({
-      name: String(item?.name || ''),
-      zh: String(item?.zh || ''),
-      avatar: String(item?.avatar || ''),
-      alias: aliasOf(String(item?.name || '')),
-    }))
+    return actors.value.map(item => {
+      const name = String(item?.name || '')
+      const zh = String(item?.zh || '')
+      return {
+        name,
+        zh,
+        avatar: String(item?.avatar || ''),
+        alias: aliasOf(name),
+        ...displayNames(name, zh),
+      }
+    })
   }
   const single = String(movie.value.actor || '')
   if (single) {
-    return [{ name: single, zh: '', avatar: String(movie.value.actor_avatar || ''), alias: aliasOf(single) }]
+    return [{
+      name: single,
+      zh: '',
+      avatar: String(movie.value.actor_avatar || ''),
+      alias: aliasOf(single),
+      ...displayNames(single, ''),
+    }]
   }
   return []
 })
 
-/** 抽屉标题（老 `openDrawer('影片详情 · ' + number, '')`）。 */
-const title = computed(() => `影片详情 · ${activeNumber.value}`)
+/**
+ * 详情页的主演员（老 `mv.actor`）：详情载荷缺失时退到演员行第一位的原名。
+ * `faved` 与 `toggleFav()` 都以它为准，两处判定不会漂到不同的名字上。
+ */
+const primaryActor = computed(() =>
+  String(movie.value.actor || actorChips.value[0]?.name || ''),
+)
+
+/** 「☆ 收藏该演员」那颗按钮的当前态：老 `faved = mv.actor ? !!findFav(mv.actor) : false`。 */
+const faved = computed(() => (primaryActor.value ? !!findFav(primaryActor.value) : false))
 
 /**
  * 演员自定义备注（BRIEF §3 的冻结接口）：`props.store.aliases.value[name]`。
@@ -304,6 +345,20 @@ const coverSrc = ref('')
 function syncCover(): void {
   coverSrc.value = String(movie.value.cover || movie.value.thumb || '')
 }
+
+/**
+ * Hero 氛围层的样式：把当前封面地址写进 `--avh-hero-bg`。
+ *
+ * 底层由 `.avh-hero::before` 以 `filter: blur(36px) saturate(130%)`、`opacity: 0.14` 铺开，
+ * 其上再叠一层向 `rgb(var(--v-theme-surface))` 过渡的渐变，因此深浅主题下都不会压住正文对比度。
+ * 取不到封面时不设置该变量，底层不绘制，仅保留渐变提供的柔和底色。
+ */
+function heroStyle(): Record<string, string> | undefined {
+  const raw = String(coverSrc.value || '')
+  if (!raw) return undefined
+  return { '--avh-hero-bg': `url('${cssUrl(raw)}')` }
+}
+
 function onCoverError(): void {
   const thumb = String(movie.value.thumb || '')
   if (thumb && coverSrc.value !== thumb) {
@@ -392,10 +447,12 @@ function syncCursor(number: string, id = ''): void {
  * 状态变化时也会触发，而"刚打开"只该由**用户点开抽屉**这一个动作决定：
  * 同一个番号重开（关掉再点同一张卡）也要滚回顶部，同一个番号的重绘（长图回填 /
  * 重新抓取）则不许动用户的滚动位置。
+ *
+ * 「✅ 已提交」的复位**不在这里做**：抽屉组件跨番号复用，0.9.6 前这两处状态
+ * （`acquired` / `dlState`）是"当前番号"的裸值，换个番号就串到别的片上（下完 B 片，
+ * 再开 A 片，A 片的按钮也写着「已提交」）。现在按番号记（见 `submitted` / `dlState`）。
  */
 function focusFresh(): void {
-  // 换了另一部片：按钮从「✅ 已提交」回到「⬇ 下载该影片」（同一部重开则保持已提交态）
-  if (freshNumber && freshNumber !== activeNumber.value) acquired.value = false
   freshNumber = activeNumber.value
   void nextTick(() => scrollTopIfFresh())
 }
@@ -407,14 +464,227 @@ function magnetUri(hash: string): string {
   return hash ? `magnet:?xt=urn:btih:${hash}` : ''
 }
 
+/**
+ * 哪些番号**本页会话里**已经提交过下载（「✅ 已提交」按钮态）。
+ *
+ * 必须按番号记、不能用一个布尔：抽屉是跨番号复用的（关掉换一部只是换 props），
+ * 裸布尔会把 B 片的下单结果算到 A 片头上。同一部片重开保持「✅ 已提交」，
+ * 换一部就回到「⬇ 下载该影片」—— 这是本按钮原来的口径。
+ */
+const submitted = ref<Set<string>>(new Set())
+/** 当前番号的「✅ 已提交」态（老实现那句 "同一部重开则保持已提交态"）。 */
+const acquired = computed(() => !!activeNumber.value && submitted.value.has(activeNumber.value))
+
+/** 键：`<番号>#<hash>` —— 同一颗磁力按钮的状态也只属于自己那一部片。 */
+function dlKey(hash: string): string {
+  return `${activeNumber.value}#${hash}`
+}
+
 /** 每条磁力按钮的当前文案（老实现直接改 `btn.textContent`）。 */
 const dlState = ref<Record<string, 'idle' | 'busy' | 'done'>>({})
 /** 正在提交的 hash；`idle` 之外的按钮禁用（老实现 `disabled = true`）。 */
+function dlBusy(hash: string): boolean {
+  return (dlState.value[dlKey(hash)] || 'idle') !== 'idle'
+}
 function dlLabel(hash: string): string {
-  const state = dlState.value[hash] || 'idle'
+  const state = dlState.value[dlKey(hash)] || 'idle'
   if (state === 'busy') return '⏳ 提交中…'
   if (state === 'done') return '✅ 已提交'
   return '⬇ 下载'
+}
+
+// ---------- 复制（番号 / 磁力链接） ----------
+
+/** 复制成功后「✓ 已复制」的保持时长（毫秒）。 */
+const COPY_HINT_MS = 1600
+
+/** 已复制成功的目标键集合（番号用 `num:<番号>`，磁力用 `<番号>#<hash>`）。 */
+const copied = ref<Set<string>>(new Set())
+/** 每个目标的复位定时器，卸载时统一清除。 */
+const copyTimers = new Map<string, number>()
+
+onBeforeUnmount(() => {
+  copyTimers.forEach(timer => window.clearTimeout(timer))
+  copyTimers.clear()
+})
+
+/** 复制成功的轻提示：按钮文案短暂切换为「✓ 已复制」，到时自动复原。 */
+function markCopied(key: string): void {
+  copied.value = new Set([...copied.value, key])
+  const prev = copyTimers.get(key)
+  if (prev) window.clearTimeout(prev)
+  copyTimers.set(key, window.setTimeout(() => {
+    copyTimers.delete(key)
+    const next = new Set(copied.value)
+    next.delete(key)
+    copied.value = next
+  }, COPY_HINT_MS))
+}
+
+/**
+ * 写入剪贴板。
+ *
+ * 优先 `navigator.clipboard.writeText`；该接口只在安全上下文（HTTPS 或 localhost）可用，
+ * 通过内网地址以 HTTP 访问 NAS 时它不存在或调用被拒，因此回退到隐藏 `textarea` 与
+ * `document.execCommand('copy')`。两条路径都失败时返回 `false`，由调用方给出提示。
+ */
+async function writeClipboard(text: string): Promise<boolean> {
+  const value = String(text || '')
+  if (!value) return false
+  const clipboard = typeof navigator === 'undefined' ? null : navigator.clipboard
+  if (clipboard && typeof clipboard.writeText === 'function') {
+    try {
+      await clipboard.writeText(value)
+      return true
+    } catch {
+      // 权限被拒或非安全上下文：继续走下面的回退路径
+    }
+  }
+  if (typeof document === 'undefined') return false
+  const area = document.createElement('textarea')
+  area.value = value
+  area.setAttribute('readonly', '')
+  area.style.position = 'fixed'
+  area.style.top = '0'
+  area.style.left = '-9999px'
+  area.style.opacity = '0'
+  document.body.appendChild(area)
+  area.select()
+  area.setSelectionRange(0, value.length)
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    ok = false
+  }
+  document.body.removeChild(area)
+  return ok
+}
+
+/** 番号复制键（与磁力的 `<番号>#<hash>` 区分开）。 */
+function numberCopyKey(number: string): string {
+  return `num:${number}`
+}
+
+/** 番号是否处于「已复制」态。 */
+const numberCopied = computed(() => !!num.value && copied.value.has(numberCopyKey(num.value)))
+
+/** 复制番号：成功后给一句轻提示，图标短暂切换为对勾。 */
+async function copyNumber(): Promise<void> {
+  const value = num.value
+  if (!value) return
+  const ok = await writeClipboard(value)
+  if (!ok) {
+    t.warning('复制失败')
+    t.info('请手动选中番号后复制')
+    return
+  }
+  markCopied(numberCopyKey(value))
+  t.info(`已复制番号 ${value}`)
+}
+
+/** 完整磁力链接：`magnet:?xt=urn:btih:<hash>&dn=<种子名>`（`dn` 缺失时不带该参数）。 */
+function magnetFullUri(magnet: any): string {
+  const hash = String(magnet?.hash || '')
+  if (!hash) return ''
+  const base = `magnet:?xt=urn:btih:${hash}`
+  const name = String(magnet?.name || '')
+  return name ? `${base}&dn=${encodeURIComponent(name)}` : base
+}
+
+/** 磁力复制按钮的文案：复制成功后短暂显示「✓ 已复制」。 */
+function magnetCopyLabel(hash: string): string {
+  return copied.value.has(dlKey(hash)) ? '✓ 已复制' : '复制'
+}
+
+/**
+ * 复制一条磁力的完整链接。
+ *
+ * 远程访问 NAS 时浏览器点击 `magnet:` 只会唤起本机已安装的下载软件，
+ * 无法把链接粘贴到其他下载工具，因此需要一段可复制的文本。
+ */
+async function copyMagnet(magnet: any): Promise<void> {
+  const hash = String(magnet?.hash || '')
+  const link = magnetFullUri(magnet)
+  if (!hash || !link) return
+  const ok = await writeClipboard(link)
+  if (!ok) {
+    t.warning('复制失败')
+    t.info('请手动复制磁力地址')
+    return
+  }
+  markCopied(dlKey(hash))
+  t.info('已复制磁力链接')
+}
+
+// ---------- 磁力筛选与排序（纯前端派生，不改动缓存数据） ----------
+
+type MagnetFilter = 'all' | 'cnsub' | 'hd'
+type MagnetSort = 'default' | 'size'
+
+/** 筛选胶囊：全部 / 只看中字 / 只看高清。 */
+const MAGNET_FILTERS: Array<{ key: MagnetFilter; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'cnsub', label: '只看中字' },
+  { key: 'hd', label: '只看高清' },
+]
+
+/** 排序胶囊：默认排序 / 文件大小降序。 */
+const MAGNET_SORTS: Array<{ key: MagnetSort; label: string }> = [
+  { key: 'default', label: '默认排序' },
+  { key: 'size', label: '文件大小降序' },
+]
+
+const magnetFilter = ref<MagnetFilter>('all')
+const magnetSort = ref<MagnetSort>('default')
+
+/** 磁力条数超过该值时显示筛选与排序胶囊。 */
+const MAGNET_FILTER_MIN = 3
+
+/** 解析后端给的可读文件大小（如 `1.4GB`）；取不到时返回 -1，排序时排在最后。 */
+function magnetBytes(magnet: any): number {
+  const raw = String(magnet?.size || '').trim()
+  if (!raw) return -1
+  const hit = raw.match(/([\d.]+)\s*(TB|GB|MB|KB|B)\b/i)
+  if (!hit) return -1
+  const value = Number(hit[1])
+  if (!Number.isFinite(value)) return -1
+  const unit = hit[2].toUpperCase()
+  const scale: Record<string, number> = {
+    B: 1,
+    KB: 1024,
+    MB: 1024 ** 2,
+    GB: 1024 ** 3,
+    TB: 1024 ** 4,
+  }
+  return value * (scale[unit] || 1)
+}
+
+/** 是否显示筛选与排序胶囊（磁力条数 > 3）。 */
+const magnetFilterable = computed(() => magnets.value.length > MAGNET_FILTER_MIN)
+
+/**
+ * 展示用的磁力列表：`magnets` 的派生副本。
+ *
+ * - 条数不超过 3 时直接返回原顺序（此时胶囊不显示，筛选条件也不参与）；
+ * - 排序只在副本上执行，原始缓存数组不动（详情缓存与后端缓存都不受影响）。
+ */
+const visibleMagnets = computed<any[]>(() => {
+  const list = magnets.value.slice()
+  if (!magnetFilterable.value) return list
+  const filter = magnetFilter.value
+  const filtered = filter === 'all'
+    ? list
+    : list.filter(item => (filter === 'cnsub' ? !!item?.cnsub : !!item?.hd))
+  if (magnetSort.value === 'size') {
+    return filtered.sort((left, right) => magnetBytes(right) - magnetBytes(left))
+  }
+  return filtered
+})
+
+/** 含中字且高清的条目：左侧加柔和绿色竖线高亮。 */
+function magnetBest(magnet: any): boolean {
+  return !!magnet?.cnsub && !!magnet?.hd
 }
 
 /**
@@ -424,21 +694,101 @@ function dlLabel(hash: string): string {
 async function downloadMagnet(magnet: any): Promise<void> {
   const hash = String(magnet?.hash || '')
   if (!hash) return
-  const current = dlState.value[hash] || 'idle'
+  const key = dlKey(hash)
+  const current = dlState.value[key] || 'idle'
   if (current !== 'idle') return
   const name = String(magnet?.name || '')
-  dlState.value = { ...dlState.value, [hash]: 'busy' }
+  dlState.value = { ...dlState.value, [key]: 'busy' }
   const res = await props.store.downloadMagnet(hash, name, activeNumber.value)
   if (!res.ok) {
-    dlState.value = { ...dlState.value, [hash]: 'idle' }
+    dlState.value = { ...dlState.value, [key]: 'idle' }
     t.warning('下载失败')
     t.info(res.message || '请检查下载器配置')
     return
   }
   // 老实现成功后按钮停在「✅ 已提交」，不复位。
-  dlState.value = { ...dlState.value, [hash]: 'done' }
+  dlState.value = { ...dlState.value, [key]: 'done' }
   t.success('已提交下载')
   t.info(res.message || '进度见「下载」页')
+  emit('refreshSide')
+}
+
+// ---------- PT 站点现货（方案 §4.2） ----------
+
+/**
+ * 当前番号的现货快照：由「PT 广场」点卡片时登记（`ptSquareCache.rememberSquare`）。
+ *
+ * 抽屉自己不请求站点：这个区块的用途是"在详情页挑具体资源"，数据在打开抽屉之前
+ * 已随卡片聚合完成；没有登记过就整块不渲染。
+ */
+const spot = computed(() => {
+  const number = num.value
+  if (!number) return null
+  /* 番号可能带或不带连字符（`SNIS-896` / `SNIS896`）：两种写法都查一次 */
+  return squareOf(number) || squareOf(number.replace(/[-\s]/g, ''))
+})
+const spotTorrents = computed<PtTorrent[]>(() => spot.value?.torrents || [])
+
+/** 库内信息：详情载荷优先，快照兜底（部分路径下的详情载荷不带 `lib`）。 */
+const spotLib = computed(() => movie.value.lib || spot.value?.lib || null)
+
+/** 库内版本摘要：`movie.lib.versionSummary` 优先，其次用快照里的版本串。 */
+const libVersion = computed(() => {
+  const direct = String(movie.value.lib?.versionSummary || '')
+  if (direct) return direct
+  return String(spot.value?.versionSummary || '')
+})
+
+/** 洗版方式：打开抽屉时读取记忆，切换即写入。 */
+const spotWashMode = ref<WashMode>(loadWashMode())
+
+function pickSpotWash(mode: WashMode): void {
+  if (spotWashMode.value === mode) return
+  spotWashMode.value = mode
+  saveWashMode(mode)
+}
+
+/** 每条现货的提交态：键 = 票据，按行独立转圈。 */
+const spotDlState = ref<Record<string, 'busy' | 'done'>>({})
+
+function spotBusy(token: string): boolean {
+  return spotDlState.value[token] === 'busy'
+}
+
+function spotLabel(token: string): string {
+  const state = spotDlState.value[token]
+  if (state === 'busy') return '⏳ 提交中…'
+  if (state === 'done') return '✅ 已提交'
+  return '⬇ 下载'
+}
+
+function spotSeeders(torrent: PtTorrent): string {
+  const value = torrent.seeders
+  return value === null || value === undefined ? '—' : String(value)
+}
+
+/** 是否 4K：以种子规格为准（后端给 `2160p` 这类写法）。 */
+function spot4k(torrent: PtTorrent): boolean {
+  return /2160|4k/i.test(String(torrent.res || ''))
+}
+
+/** 提交一条现货下载：已入库时带上洗版方式，未入库时不带。 */
+async function downloadSpot(torrent: PtTorrent): Promise<void> {
+  const token = String(torrent?.token || '')
+  if (!token || spotDlState.value[token]) return
+  spotDlState.value = { ...spotDlState.value, [token]: 'busy' }
+  const mode: WashMode | '' = spotLib.value ? spotWashMode.value : ''
+  const res = await submitPtDownload(props.api, token, mode)
+  if (!res.ok) {
+    const next = { ...spotDlState.value }
+    delete next[token]
+    spotDlState.value = next
+    pushBottomToast('warning', '下载失败')
+    pushBottomToast('info', res.message)
+    return
+  }
+  spotDlState.value = { ...spotDlState.value, [token]: 'done' }
+  pushBottomToast('success', res.message || '已提交下载')
   emit('refreshSide')
 }
 
@@ -457,8 +807,10 @@ async function downloadMagnet(magnet: any): Promise<void> {
  * 而这两句提示按用户要求要出现在界面中间下方，见 `composables/bottomToast.ts`。
  */
 const ptSearching = ref(false)
-/** 已提交下载：按钮停在「✅ 已提交」，与磁力那颗同一套写法（不复位）。 */
-const acquired = ref(false)
+/**
+ * 「⬇ 下载该影片」：提交成功就记下**这一部**的番号（`submitted`），按钮停在「✅ 已提交」；
+ * 换一部片自然回到「⬇ 下载该影片」。
+ */
 async function ptSearch(): Promise<void> {
   const number = num.value
   if (!number || ptSearching.value) return
@@ -475,7 +827,7 @@ async function ptSearch(): Promise<void> {
     }
     const payload: any = res.data || {}
     playBottomToasts(payload.toasts)
-    if (payload.outcome === 'downloaded') acquired.value = true
+    if (payload.outcome === 'downloaded') submitted.value = new Set([...submitted.value, number])
     emit('refreshSide')
   } finally {
     ptSearching.value = false
@@ -523,7 +875,7 @@ async function subscribeNumber(): Promise<void> {
 /** 「☆ 收藏该演员 / ★ 已收藏」：老 `toggleFav(mv.actor, mv.actor_avatar || '')`。 */
 const favBusy = ref(false)
 async function toggleFav(): Promise<void> {
-  const actor = String(movie.value.actor || '')
+  const actor = primaryActor.value
   if (!actor || favBusy.value) return
   favBusy.value = true
   try {
@@ -539,9 +891,11 @@ async function toggleFav(): Promise<void> {
       emit('refreshSide')
       return
     }
+    // 中文名与 `faved` 同源：从演员行里同名的那一条读取 `zh`，不得传空串 ——
+    // 后端按 `ON CONFLICT(name) DO UPDATE SET zh=excluded.zh` 落库，空串会覆盖已有中文名。
     const res = await props.store.addFav(
       actor,
-      '',
+      actorChips.value.find(item => item.name === actor)?.zh || '',
       String(movie.value.actor_avatar || (actorChips.value[0] && actorChips.value[0].avatar) || ''),
     )
     if (!res.ok) {
@@ -837,7 +1191,11 @@ watch(
     syncCursor(number, String(id || ''))
     focusFresh()
     syncCover()
-    dlState.value = {}
+    // 换片重置磁力的筛选与排序：上一部片的条件带过来会让新一部片的磁力条目看起来缺失。
+    magnetFilter.value = 'all'
+    magnetSort.value = 'default'
+    // `dlState` 已按 `<番号>#<hash>` 记键，换片自然互不干扰，这里不用再清空
+    // （清空反而会把别的片上还在提交中的按钮状态丢掉）。
     // 换片：用 resetLongLoad 一次清干净（含"加载中"与换片令牌），别只清三个 ref —— 漏掉
     // `longLoading` 会让新一部片一直显示「⏳ 正在加载长缩略图…」而实际什么都没在加载。
     resetLongLoad()
@@ -943,16 +1301,46 @@ defineExpose({ syncCursor, focusFresh, reloadDetail, retryDetail })
     @update:model-value="(value: boolean) => { if (!value) emit('close') }"
   >
     <div class="avh-detail__head">
-      <b class="avh-detail__title">{{ title }}</b>
+      <span class="avh-detail__kicker">影片详情</span>
+      <b class="avh-detail__title">{{ num || activeNumber }}</b>
+      <!-- 复制番号：远程访问时番号无法选中，单独给一颗图标按钮 -->
+      <v-btn
+        v-if="num || activeNumber"
+        class="avh-detail__copy"
+        :icon="numberCopied ? 'mdi-check' : 'mdi-content-copy'"
+        :color="numberCopied ? 'success' : undefined"
+        variant="text"
+        size="x-small"
+        density="comfortable"
+        title="复制番号"
+        aria-label="复制番号"
+        @click="copyNumber"
+      />
       <div class="avh-detail__spacer" />
-      <v-btn v-if="activeNumber" variant="outlined" size="small" @click="reloadDetail">↻ 重新抓取</v-btn>
-      <v-btn variant="outlined" size="small" @click="emit('close')">关闭</v-btn>
+      <v-btn
+        v-if="activeNumber"
+        icon="mdi-refresh"
+        variant="text"
+        size="small"
+        title="重新抓取详情"
+        aria-label="重新抓取详情"
+        @click="reloadDetail"
+      />
+      <v-btn
+        icon="mdi-close"
+        variant="text"
+        size="small"
+        title="关闭"
+        aria-label="关闭"
+        @click="emit('close')"
+      />
     </div>
 
     <div ref="bodyEl" class="avh-detail__body">
       <!-- 老 `paintDetail` 的三个分支：命中缓存 → 错误条目 → 骨架 + 抓取 -->
       <template v-if="hasDetail">
-        <div class="avh-hero">
+        <!-- Hero 圆角卡片容器：底层是当前封面的模糊氛围层（见 `heroStyle()` 与 `.avh-hero::before`） -->
+        <div class="avh-hero" :style="heroStyle()">
           <div class="avh-hero__big">
             <img
               v-if="coverSrc"
@@ -964,29 +1352,42 @@ defineExpose({ syncCursor, focusFresh, reloadDetail, retryDetail })
               @click="openCover"
             >
             <!-- 老实现：后端没给封面时是一句文字提示，不是占位图 -->
-            <div v-else class="avh-hint">后端未返回封面（/img 代理可能不可用）</div>
+            <div v-else class="avh-hint">暂无封面</div>
           </div>
 
           <div class="avh-hero__info">
             <h2 class="avh-hero__num">{{ num }}</h2>
 
-            <!-- 老 `librow`：已在 Emby 库中（有合法 http(s) 地址才画那颗入口，见 `safeUrl`） -->
+            <!-- 老 `librow`：已在 Emby 库中（有合法 http(s) 地址才画入口，并可通知 Emby 重刷元数据） -->
             <div v-if="movie.lib" class="avh-librow">
               ✅ 已在 Emby 库中
+              <!-- 库内版本胶囊：直接判断现有文件是 1080P 还是 4K / AI破解，不必跳去 Emby -->
+              <span
+                v-if="libVersion"
+                class="avh-librow__ver"
+                :title="`库内版本：${libVersion}`"
+              >已存：{{ libVersion }}</span>
               <template v-if="safeUrl(movie.lib.url)">
                 · <a :href="safeUrl(movie.lib.url)" target="_blank" rel="noopener">在 Emby 中打开 ↗</a>
               </template>
+              <v-btn
+                v-if="movie.lib.id"
+                variant="outlined"
+                size="x-small"
+                class="ms-auto"
+                :loading="isLibraryRefreshing(movie.lib.id)"
+                :disabled="isLibraryRefreshing(movie.lib.id)"
+                @click="refreshLibraryItem(movie.lib.id)"
+              >↻ 重刷元数据</v-btn>
             </div>
 
             <!--
-              「已下载」（下载历史契约 §5.2）：与徽标同一个投放条件 `downloaded && !lib`
-              —— 已在库的片子上面那条已经说清楚了，不必重复。
-              补一句"文件可能已不在库"是因为这颗标记天然会出现在**库里没有**的片子上，
-              不解释一句，用户会以为是「已入库」的显示 bug（台账不因文件被删而消失，这正是它的用途）。
+              「已下载」（下载历史契约 §5.2）：与徽标同一个投放条件 `downloaded && !lib`。
+              台账记录不因文件被删除而消失，因此这条标记只说明「下载过」，
+              与「已入库」区分，不解释台账机制。
             -->
             <div v-if="movie.downloaded && !movie.lib" class="avh-dlrow">
-              ✔ 已下载
-              <span class="avh-hint">下载台账里有这个番号（文件可能已不在库）</span>
+              ✔ 曾下载（未入库）
             </div>
 
             <div v-if="movie.title" class="avh-hero__ttl">{{ movie.title }}</div>
@@ -1004,13 +1405,18 @@ defineExpose({ syncCursor, focusFresh, reloadDetail, retryDetail })
                   <Thumb class="avh-actorchip__av" variant="av" :src="actor.avatar" :alt="actor.name" :plugin-id="pluginId" />
                   <span class="avh-actorchip__body">
                     <!-- 主位（大字）：有中文名就上中文名，没有才退回原名 —— 备注永远进不来 -->
-                    <span class="avh-actorchip__nm">{{ actor.zh || actor.name }}</span>
-                    <!-- 辅位（小字）：仅当主位已经是中文名时，才在下面另画一行原名；主位已是原名就不重复画 -->
-                    <span v-if="actor.zh" class="avh-actorchip__zh">{{ actor.name }}</span>
+                    <span class="avh-actorchip__nm">{{ actor.primaryName }}</span>
+                    <!-- 辅位（小字）：中文名与原名不同才另画一行；同名时为空串，不渲染节点 -->
+                    <span v-if="actor.secondaryName" class="avh-actorchip__zh">{{ actor.name }}</span>
                     <!-- 附加行：自定义备注（BRIEF §3）只在非空时另起一行画，浅色小一号，不加图标不加前缀 -->
                     <span v-if="actor.alias" class="avh-actorchip__alias">{{ actor.alias }}</span>
                   </span>
-                  <span class="avh-hint">看全部作品 ›</span>
+                  <span
+                    class="avh-actorchip__more"
+                    role="img"
+                    aria-label="查看该演员的全部作品"
+                    title="查看该演员的全部作品"
+                  >›</span>
                 </div>
               </template>
               <span v-else class="avh-hint">未识别到演员</span>
@@ -1069,9 +1475,84 @@ defineExpose({ syncCursor, focusFresh, reloadDetail, retryDetail })
           <span v-else class="avh-hint">该片没有预览图</span>
         </div>
 
-        <div class="avh-secttl">磁力链接（{{ magnets.length }} 条）</div>
+        <!--
+          PT 站点现货（方案 §4.2）：数据来自 `ptSquareCache.squareOf(番号)`，由「PT 广场」
+          点卡片时登记，这里不再请求站点。已在库时区块头附洗版方式切换胶囊。
+          没有现货数据时整块不渲染。
+        -->
+        <template v-if="spotTorrents.length">
+          <div class="avh-secttl avh-secttl--row">
+            <span>PT 站点现货（{{ spotTorrents.length }} 条）</span>
+            <div v-if="spotLib" class="avh-pills">
+              <button
+                type="button"
+                :class="{ 'avh-pills__on': spotWashMode === 'merge' }"
+                @click="pickSpotWash('merge')"
+              >合并保留</button>
+              <button
+                type="button"
+                :class="{ 'avh-pills__on': spotWashMode === 'replace' }"
+                @click="pickSpotWash('replace')"
+              >下完删旧文件</button>
+            </div>
+          </div>
+          <div class="avh-spot">
+            <div v-for="torrent in spotTorrents" :key="torrent.token" class="avh-spot__row">
+              <div class="avh-spot__main">
+                <div class="avh-spot__sub">{{ torrent.sub || torrent.title || '未命名资源' }}</div>
+                <div class="avh-spot__meta">
+                  <span v-if="torrent.site" class="avh-tag avh-tag--pref">{{ torrent.site }}</span>
+                  <span v-if="torrent.spec" class="avh-tag">{{ torrent.spec }}</span>
+                  <span v-if="torrent.aiUncensored" class="avh-tag avh-tag--ai">AI破解</span>
+                  <span v-if="torrent.cnsub" class="avh-tag avh-tag--on">中字</span>
+                  <span v-if="spot4k(torrent)" class="avh-tag avh-tag--4k">4K</span>
+                  <span v-if="torrent.free" class="avh-tag avh-tag--free">{{ torrent.discountLabel || 'FREE' }}</span>
+                  <span class="avh-hint">{{ torrent.size || '—' }} · ⬆{{ spotSeeders(torrent) }}</span>
+                </div>
+              </div>
+              <v-btn
+                variant="outlined"
+                size="small"
+                :loading="spotBusy(torrent.token)"
+                :disabled="spotBusy(torrent.token) || spotDlState[torrent.token] === 'done'"
+                @click="downloadSpot(torrent)"
+              >{{ spotLabel(torrent.token) }}</v-btn>
+            </div>
+          </div>
+        </template>
+
+        <!--
+          磁力区标题行：条数 > 3 时右侧追加筛选（全部 / 只看中字 / 只看高清）与排序
+          （默认排序 / 文件大小降序）两组胶囊，纯前端派生，不改动缓存数据。
+        -->
+        <div class="avh-secttl avh-secttl--row">
+          <span>磁力链接（{{ magnets.length }} 条）</span>
+          <template v-if="magnetFilterable">
+            <div class="avh-pills">
+              <button
+                v-for="item in MAGNET_FILTERS"
+                :key="item.key"
+                :class="{ 'avh-pills__on': magnetFilter === item.key }"
+                @click="magnetFilter = item.key"
+              >{{ item.label }}</button>
+            </div>
+            <div class="avh-pills">
+              <button
+                v-for="item in MAGNET_SORTS"
+                :key="item.key"
+                :class="{ 'avh-pills__on': magnetSort === item.key }"
+                @click="magnetSort = item.key"
+              >{{ item.label }}</button>
+            </div>
+          </template>
+        </div>
         <div v-if="magnets.length">
-          <div v-for="(magnet, index) in magnets" :key="`${magnet.hash}#${index}`" class="avh-mag">
+          <div
+            v-for="(magnet, index) in visibleMagnets"
+            :key="`${magnet.hash}#${index}`"
+            class="avh-mag"
+            :class="{ 'avh-mag--best': magnetBest(magnet) }"
+          >
             <div class="avh-mag__mg">
               <div class="avh-mag__mn">{{ magnet.name || magnet.hash || '未命名' }}</div>
               <div class="avh-mag__mh">
@@ -1087,13 +1568,24 @@ defineExpose({ syncCursor, focusFresh, reloadDetail, retryDetail })
                 >{{ magnet.hash }}</a>
               </div>
             </div>
-            <v-btn
-              variant="outlined"
-              size="small"
-              :disabled="(dlState[String(magnet.hash || '')] || 'idle') !== 'idle'"
-              @click="downloadMagnet(magnet)"
-            >{{ dlLabel(String(magnet.hash || '')) }}</v-btn>
+            <div class="avh-mag__acts">
+              <v-btn
+                variant="outlined"
+                size="small"
+                :disabled="dlBusy(String(magnet.hash || ''))"
+                @click="downloadMagnet(magnet)"
+              >{{ dlLabel(String(magnet.hash || '')) }}</v-btn>
+              <!-- 复制完整磁力链接：远程访问时 `magnet:` 只会唤起本机下载软件 -->
+              <v-btn
+                variant="text"
+                size="small"
+                :disabled="!magnet.hash"
+                :title="'复制完整磁力链接'"
+                @click="copyMagnet(magnet)"
+              >{{ magnetCopyLabel(String(magnet.hash || '')) }}</v-btn>
+            </div>
           </div>
+          <div v-if="!visibleMagnets.length" class="avh-hint">当前筛选条件没有匹配的磁力</div>
         </div>
         <div v-else class="avh-hint">没有磁力链接</div>
 
@@ -1173,6 +1665,15 @@ defineExpose({ syncCursor, focusFresh, reloadDetail, retryDetail })
 
 <style scoped>
 /*
+ * 窄视口宽度上限：抽屉宽度由 `v-navigation-drawer` 的 `width` 属性给出（1080px），
+ * 窗口宽度小于该值时抽屉左边缘会超出屏幕，标题与关闭按钮不可见 ——
+ * 用 `max-width` 把抽屉收进视口，正文区域自行滚动。
+ */
+.avh-detail {
+  max-width: 96vw !important;
+}
+
+/*
  * 把 Vuetify 的滚动槽改成 flex 列、并**收掉它自己的滚动**。
  *
  * 不加这段时：`.v-navigation-drawer__content` 是 `overflow-y:auto; height:100%` 的 block
@@ -1192,17 +1693,41 @@ defineExpose({ syncCursor, focusFresh, reloadDetail, retryDetail })
   overflow: hidden;
 }
 
+/*
+ * 吸顶标题栏：半透明表面色 + 12px 背景模糊。
+ *
+ * 标题栏本身位于滚动容器之外（见上方 `__content` 的 flex 列），因此它始终常驻；
+ * 背景取半透明表面色，滚动内容从其下方经过时保持通透，颜色仍由主题派生。
+ */
 .avh-detail__head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   flex: none;
-  padding: 14px 18px;
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--avh-border);
+  background: rgba(var(--v-theme-surface), 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
+/* 标题前的用途标签（小字，弱化） */
+.avh-detail__kicker {
+  flex: none;
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  color: rgba(var(--v-theme-on-surface), 0.45);
+}
+
+/* 番号作为标题栏主标题 */
 .avh-detail__title {
-  font-size: 14px;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
+.avh-detail__copy {
+  flex: none;
 }
 
 .avh-detail__spacer {
@@ -1222,12 +1747,50 @@ defineExpose({ syncCursor, focusFresh, reloadDetail, retryDetail })
   color: rgba(var(--v-theme-on-surface), 0.5);
 }
 
-/* 老 `.hero`：封面 min(420px,46vw) + 右侧信息区 */
+/*
+ * 老 `.hero`：封面 min(420px,46vw) + 右侧信息区，外包一层圆角卡片容器。
+ *
+ * `isolation: isolate` 让下面两个 `z-index: -1` 的伪元素只落在本卡片的堆叠上下文内：
+ * `::before` 是当前封面的模糊氛围层（36px 模糊、130% 饱和、14% 不透明度），
+ * `::after` 是向表面色过渡的线性渐变。两层叠加后正文仍落在接近纯表面色的底色上，
+ * 深浅主题下的对比度都不受影响。
+ */
 .avh-hero {
+  position: relative;
+  isolation: isolate;
   display: flex;
   gap: 20px;
   flex-wrap: wrap;
   margin-bottom: 18px;
+  padding: 16px;
+  overflow: hidden;
+  border: 1px solid var(--avh-border);
+  border-radius: var(--avh-radius-lg);
+  background: var(--avh-surface-subtle);
+}
+
+.avh-hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: var(--avh-hero-bg, none);
+  background-size: cover;
+  background-position: center;
+  filter: blur(36px) saturate(130%);
+  opacity: 0.14;
+}
+
+.avh-hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(
+    180deg,
+    rgba(var(--v-theme-surface), 0.42) 0%,
+    rgb(var(--v-theme-surface)) 82%
+  );
 }
 
 .avh-hero__big {
@@ -1275,6 +1838,16 @@ defineExpose({ syncCursor, focusFresh, reloadDetail, retryDetail })
 
 .avh-librow a {
   color: rgb(var(--v-theme-primary));
+}
+
+/* 库内版本胶囊：与「✔ 已在 Emby 库中」同一行，比正文弱一档 */
+.avh-librow__ver {
+  padding: 1px 8px;
+  font-size: 11.5px;
+  border-radius: 999px;
+  border: 1px solid rgba(var(--v-theme-primary), 0.45);
+  background: rgba(var(--v-theme-primary), 0.2);
+  font-variant-numeric: tabular-nums;
 }
 
 /*
@@ -1353,14 +1926,41 @@ defineExpose({ syncCursor, focusFresh, reloadDetail, retryDetail })
   border-radius: 50%;
 }
 
-/* 老 `.kv`：键值对一行，键比正文更淡 */
+/* 演员胶囊右端的紧凑箭头：整颗胶囊可点，箭头只做指向，不占文字宽度 */
+.avh-actorchip__more {
+  flex: none;
+  margin-inline-start: 2px;
+  font-size: 15px;
+  line-height: 1;
+  color: rgba(var(--v-theme-on-surface), 0.45);
+}
+
+.avh-actorchip:hover .avh-actorchip__more {
+  color: rgb(var(--v-theme-secondary));
+}
+
+/* 老 `.kv`：键值对一行，键比正文更淡；P2-4 起每一项是一颗带柔和底色的小胶囊 */
 .avh-kv {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: 6px;
   margin-top: 8px;
   font-size: 12px;
-  color: rgba(var(--v-theme-on-surface), 0.7);
+  color: rgba(var(--v-theme-on-surface), 0.72);
+}
+
+/*
+ * 胶囊（Info Pill）：柔和底色 + 极浅描边 + 全圆角。
+ * 键与值之间的间距由 `gap` 承担，因此模板里 `<b>` 与值之间不必保留空格文本节点。
+ */
+.avh-kv > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 10px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
+  border-radius: 999px;
+  background: rgba(var(--v-theme-on-surface), 0.05);
 }
 
 .avh-kv b {
@@ -1381,6 +1981,43 @@ defineExpose({ syncCursor, focusFresh, reloadDetail, retryDetail })
   font-size: 12px;
   letter-spacing: 0.4px;
   color: rgba(var(--v-theme-on-surface), 0.5);
+}
+
+/* 磁力区标题行：标题在左，筛选与排序胶囊在右 */
+.avh-secttl--row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* 胶囊切换组（口径与 `DiscoverView.vue` 的 `.avh-tabs` 相同，尺寸更小一号） */
+.avh-pills {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-radius: 999px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+}
+
+.avh-pills button {
+  padding: 2px 10px;
+  font-size: 11px;
+  color: rgba(var(--v-theme-on-surface), 0.55);
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.avh-pills button:hover {
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.avh-pills__on {
+  color: rgb(var(--v-theme-on-primary)) !important;
+  background: rgb(var(--v-theme-primary)) !important;
 }
 
 /* 老 `.shots`：`repeat(auto-fill,minmax(250px,1fr))` */
@@ -1453,6 +2090,23 @@ defineExpose({ syncCursor, focusFresh, reloadDetail, retryDetail })
   min-width: 0;
 }
 
+/* 右侧操作列：下载与复制两颗按钮竖排，宽度固定，不挤压左侧种子名 */
+.avh-mag__acts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+}
+
+/*
+ * 含中字且高清的优质条目：左侧柔和绿色竖线高亮。
+ * 只在 `visibleMagnets` 里逐条判定，不改变其它条目的排版。
+ */
+.avh-mag--best {
+  padding-left: 10px;
+  border-left: 2px solid rgba(var(--v-theme-success), 0.55);
+}
+
 .avh-mag__mn {
   margin: 2px 0 4px;
   font-size: 12.5px;
@@ -1495,6 +2149,57 @@ defineExpose({ syncCursor, focusFresh, reloadDetail, retryDetail })
   border-color: rgba(var(--v-theme-primary), 0.5);
   background: rgba(var(--v-theme-primary), 0.22);
   color: rgb(var(--v-theme-on-surface));
+}
+
+/* AI 破解：主色，与普通「破解」（次要色）区分 */
+.avh-tag--ai {
+  border-color: rgba(var(--v-theme-primary), 0.55);
+  background: rgba(var(--v-theme-primary), 0.26);
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.avh-tag--4k {
+  border-color: rgba(var(--v-theme-info), 0.5);
+  background: rgba(var(--v-theme-info), 0.2);
+  color: rgb(var(--v-theme-on-surface));
+}
+
+/* PT 站点现货：与磁力行同一套排布（左内容 + 右按钮） */
+.avh-spot {
+  margin-top: 6px;
+}
+
+.avh-spot__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+}
+
+.avh-spot__row:last-child {
+  border-bottom: none;
+}
+
+.avh-spot__main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 完整副标题：折行显示，不省略 */
+.avh-spot__sub {
+  margin-bottom: 4px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  word-break: break-all;
+}
+
+.avh-spot__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
 }
 
 /* 老 `.longwrap` / `.longwrap img` / `.longerr` */

@@ -53,6 +53,8 @@ const emit = defineEmits<{
   (event: 'switch'): void
   /** 搜索完成 / 范围栏被点：请壳刷新右栏「运行概况」。 */
   (event: 'refreshSide'): void
+  /** 候选表里点小封面或番号：把载荷原样上抛给壳（详情抽屉由壳统一打开）。 */
+  (event: 'openMovie', payload: { number: string; id: string }): void
 }>()
 
 const t = hostToast(props.toast as any)
@@ -202,17 +204,25 @@ function clearRow(taskId: string, site: string): void {
   candTableRef.value?.clearRow(taskId, site)
 }
 
-/** 「改范围」：本视图不改规则，去设置台改（先告诉用户去哪儿改，避免"点了没反应"）。 */
+/**
+ * 候选表里点小封面或番号：载荷原样上抛给壳。
+ *
+ * 本视图不解析番号与 id（由 `CandTable` 决定），壳（`Console.vue`）统一接成详情抽屉。
+ */
+function onOpenMovie(payload: { number: string; id: string }): void {
+  emit('openMovie', payload)
+}
+
+/** 「改范围」与范围条：本视图不改规则，直接切到设置台的「搜索站点」栏。 */
 function changeScope(): void {
-  t.info('搜索范围在「设置台 → 搜索站点」栏里改，保存后本页立即生效')
   // `switch` 只互换两个弹窗、不带载荷：用一次性便签让设置台实例直接落在「搜索站点」栏。
   requestSettingsSection('sites')
   emit('switch')
 }
 
-/** 点范围那一行也当入口（老实现整行是可点 chips，这里退化成一句提示 + 跳转）。 */
+/** 点范围那一行也是同一个入口（不再弹指路提示）。 */
 function onScopeClick(): void {
-  t.info('搜索范围在「设置台 → 搜索站点」栏里改')
+  changeScope()
 }
 </script>
 
@@ -239,15 +249,13 @@ function onScopeClick(): void {
         @click="doSearch"
       >{{ searchLabel }}</v-btn>
       <div class="avh-sitesearch__spacer" />
-      <span class="avh-sitesearch__hint">
-        {{ searchedAt ? `上次搜索 ${searchedAt}` : '命中即停 · 站点间隔 3-8 秒' }}
-      </span>
+      <span v-if="searchedAt" class="avh-sitesearch__hint">上次搜索 {{ searchedAt }}</span>
     </div>
 
     <div class="avh-sitesearch__range">
       <div class="avh-sitesearch__label">搜索范围</div>
       <div class="avh-sitesearch__scope" :title="scopeText" @click="onScopeClick">{{ scopeText }}</div>
-      <v-btn variant="text" size="small" prepend-icon="mdi-tune" @click="changeScope">改范围</v-btn>
+      <v-btn variant="text" size="small" prepend-icon="mdi-cog-outline" @click="changeScope">改范围</v-btn>
     </div>
 
     <ErrorState
@@ -263,6 +271,7 @@ function onScopeClick(): void {
       :task="task"
       :plugin-id="pluginId"
       @download="onDownload"
+      @open-movie="onOpenMovie"
     />
 
     <EmptyState v-else text="输入番号或关键词后点「搜索站点」" />
@@ -318,5 +327,6 @@ function onScopeClick(): void {
   border-radius: 8px;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
   background: rgba(var(--v-theme-on-surface), 0.04);
+  cursor: pointer;
 }
 </style>

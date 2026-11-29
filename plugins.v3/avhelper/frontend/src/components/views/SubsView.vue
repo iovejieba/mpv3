@@ -8,9 +8,10 @@
  *
  * | 老实现 | 这里 |
  * | --- | --- |
- * | 工具条 `<span class="hint">默认规则：{ruleSummary(S.rule)}</span>` + 右侧 `⚙ 默认规则`、`⚡ 检查一次` | 同一句话 + 同一个「检查一次」(`⚡` 由 `mdi-lightning-bolt` 画，文字不变) |
- * | `⚙ 默认规则` → `openRuleDialog()`：**弹出完整规则编辑器**（`ruleFieldsHtml` / `bindRuleFields` / `collectRule`）→ `POST /rule` | **不做编辑器**：规则唯一归属是设置台「下载规则」栏（`RulePanel.vue`）。本视图只读回显 + 一个「去设置台改规则」按钮 → 先 `toast` 说明去处，再 `emit('switch')`（写法照 S6-1 站点搜索的「改范围」） |
+ * | 工具条 `<span class="hint">默认规则：{ruleSummary(S.rule)}</span>` + 右侧 `⚙ 默认规则`、`⚡ 检查一次` | 工具条只保留「检查一次」；默认规则不在工具条重复显示（下方规则卡已逐项回显） |
+ * | `⚙ 默认规则` → `openRuleDialog()`：**弹出完整规则编辑器**（`ruleFieldsHtml` / `bindRuleFields` / `collectRule`）→ `POST /rule` | **不做编辑器**：规则唯一归属是设置台「下载规则」栏（`RulePanel.vue`）。本视图只读回显 + 规则卡头部右侧的「⚙ 编辑规则」按钮 → 写一次性便签后 `emit('switch')`，设置台直接落在该栏 |
  * | 列表 `S.subs.map(...)`：`.q > .top`，左列 `👤/🎞 + name`、`hint` 行 `ruleSummary(s.rule)`、`hint` 行 `命中 n 次 · 上次检查 {shortTime(last)}`；右列 `检查` / `取消` | 同一结构、同一顺序、同一文案；图标 `mdi-account` / `mdi-movie-open`（老实现是 emoji），**行内规则摘要照旧逐字用 `ruleSummary(s.rule)`** |
+ * | ——（老实现**没有**，P2-6 加）订阅名可点 | `type==='actor'` 点名称 `emit('openActor', name)` 打开该演员作品史；`type==='number'` 点名称 `emit('openMovie', {number: name, id: ''})` 打开影片详情；行内「检查」「取消」保持原逻辑 |
  * | `last = s.last || s.created || ''`，空 → `—`（`shortTime` 自身也把空串映射成 `—`） | 同（`lastText`） |
  * | 空态 `emptyHtml('还没有订阅')` | `EmptyState`，文案逐字一致 |
  * | `data-unsub` 点击 → `unsub(id, btn)`：**无确认，直接删**；`id` 为空 → `toast('取消失败','这条订阅缺少 id，无法删除','warn')` | 先过宿主确认（`useHostConfirm`，与设置台「清空通知」「清理缓存」同一道闸）再删；**id 缺失分支与文案原样保留**。这是本视图**刻意的一处交互变化**，理由见文件末尾 |
@@ -41,6 +42,7 @@ import EmptyState from '../common/EmptyState.vue'
 import { hostToast, type PluginApi } from '../../composables/usePluginApi'
 import { useHostConfirm } from '../../composables/useHostDialogs'
 import { requestSettingsSection } from '../../composables/settingsJump'
+import { toRuleState } from '../../composables/settingsModel'
 import type { PluginStore } from '../../composables/usePluginStore'
 import { shortTime, toRule, type RuleValue, type Subscription } from '../../composables/storeTypes'
 
@@ -59,10 +61,14 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
-  /** 用户点「去设置台改规则」：请壳把弹窗切到设置台（宿主合同里的 switch）。 */
+  /** 用户点「编辑规则」：请壳把弹窗切到设置台（宿主合同里的 switch）。 */
   (event: 'switch'): void
   /** 检查完成：请壳刷新右栏「运行概况」（限流窗口/检查次数只有它读得到）。 */
   (event: 'refreshSide'): void
+  /** 点演员订阅的名称：请壳打开该演员的作品史。 */
+  (event: 'openActor', name: string): void
+  /** 点番号订阅的名称：请壳打开该影片的详情抽屉。 */
+  (event: 'openMovie', payload: { number: string; id: string }): void
 }>()
 
 const t = hostToast(props.toast as any)
@@ -70,8 +76,14 @@ const confirm = useHostConfirm()
 
 /** 正在检查的订阅名；`''` = 没有在检查。用来给对应那一行的按钮转圈。 */
 const checking = ref('')
-/** 全部订阅检查的哨兵值（老实现 `runCheck('')` 表示检查全部）。 */
-const ALL = ''
+/**
+ * 全部订阅检查的哨兵值。
+ *
+ * 该值必须与 `checking` 的空闲初值 `''` 区分：两者相同会导致全量检查期间
+ * `checkBusy` 恒为 `false`，顶栏按钮既不转圈也不防重。下发给 `store.runCheck()`
+ * 时再还原成后端约定的空串（空串表示检查全部订阅）。
+ */
+const ALL = '__all__'
 
 /** 列表：老实现直接 `S.subs.map(...)`，不过滤、不排序、不分组。 */
 const subs = computed<Subscription[]>(() =>
@@ -81,9 +93,6 @@ const subs = computed<Subscription[]>(() =>
 /** 空数组也**不画一行**（老实现 `.length ? … : 空态`，两者是互斥的）。 */
 const hasSubs = computed(() => subs.value.length > 0)
 
-/** 工具条那行默认规则（老 `ruleSummary(S.rule)`；store 的 `rule` 已按后端默认值归一）。 */
-const defaultSummary = computed(() => ruleSummary(props.store.rule.value))
-
 /**
  * 老实现 `ruleSummary(r)`：拼一串 `1080p 优先 · 必须中字 · 破解优先 · 4K 择优 · 做种≥3 ·
  * BT 兜底 · 命中自动/仅通知 · 限 n 站`。**逐字照抄**，连分隔符与缺省值都不改
@@ -91,15 +100,10 @@ const defaultSummary = computed(() => ruleSummary(props.store.rule.value))
  */
 function ruleSummary(raw: RuleValue | null | undefined): string {
   const r = raw || {}
-  const keywords = Array.isArray(r.crackKeywords)
-    ? r.crackKeywords.filter(word => String(word || '').trim()).length : 0
   return (
     `${r.res || '1080p'} 优先` +
     (r.mustCnsub ? ' · 必须中字' : '') +
     (r.preferUncensored ? ' · 破解优先' : '') +
-    // 破解关键字词表（FEAT-20261120-01）：非空才回显条数与硬门槛
-    (keywords && r.preferUncensored ? ` · 关键字${keywords}个` : '') +
-    (keywords && r.preferUncensored && r.requireCrackKeyword ? ' · 必须命中' : '') +
     (r.allow4k ? ' · 4K 择优' : '') +
     ` · 做种≥${r.minSeeders || 0}` +
     (r.btFallback ? ' · BT 兜底' : '') +
@@ -139,6 +143,21 @@ function labelOf(sub: Subscription): string {
   return String(sub.name || sub.id || '')
 }
 
+/**
+ * 点订阅名：演员订阅打开该演员的作品史，番号订阅打开该影片的详情抽屉。
+ *
+ * 其余类型的订阅不发事件，名称按普通文本呈现（后端目前只有 `actor` 与 `number` 两类）。
+ */
+function openTarget(sub: Subscription): void {
+  const name = String(sub.name || '')
+  if (!name) return
+  if (sub.type === 'actor') {
+    emit('openActor', name)
+    return
+  }
+  if (sub.type === 'number') emit('openMovie', { number: name, id: '' })
+}
+
 // ---------- 只读规则回显（老 `ruleFieldsHtml` 的**字段清单**，不是控件） ----------
 
 /** 老 `ruleFieldsHtml` 里的分辨率 tab 文案（`res` → 中文），未知值原样显示。 */
@@ -159,12 +178,16 @@ const resText = computed(() => {
  * 取值口径与 `ruleSummary` 完全一致（布尔项用 ✓ / ✗，数字项带单位）。
  * 老弹窗里还有 `savePath` / `downloader` / `category` / `minIntervalMin`，那是编辑项；
  * 本栏是"规则长什么样"的说明牌，只列老 `ruleSummary` 覆盖的那一串 + 每日上限。
+ *
+ * 取值先过 `toRuleState()`：`store.rule` 的类型是宽松的 `RuleValue`（缺键合法），
+ * 归一后新增开关（`preferAiUncensored`）才有确定的默认值，不会显示成空白。
  */
 const ruleRows = computed<Array<{ label: string; text: string; on: boolean }>>(() => {
-  const r = props.store.rule.value
+  const r = toRuleState(props.store.rule.value)
   return [
     { label: '必须中文字幕', text: r.mustCnsub ? '开' : '关', on: !!r.mustCnsub },
     { label: '破解 / 无码版优先', text: r.preferUncensored ? '开' : '关', on: !!r.preferUncensored },
+    { label: 'AI 破解（LTX）优先', text: r.preferAiUncensored ? '开' : '关', on: !!r.preferAiUncensored },
     { label: '允许 4K 择优', text: r.allow4k ? '开' : '关', on: !!r.allow4k },
     { label: '做种数下限', text: `${r.minSeeders || 0} 个`, on: false },
     { label: 'PT 搜不到时允许 BT 磁力兜底', text: r.btFallback ? '开' : '关', on: !!r.btFallback },
@@ -193,12 +216,14 @@ const checkBusy = computed(() => checking.value !== '')
  * 顺序照老实现：**先**提示正在检查，**再**发请求；限流（`kind === 'limited'`）走警告级提示、
  * 不算失败（`res.ok` 仍为 `true`）。
  */
-async function runCheck(name: string): Promise<void> {
+async function runCheck(target: string): Promise<void> {
   if (checkBusy.value) return
-  checking.value = name || ALL
-  t.info(name ? `正在检查 ${name}` : '正在检查全部订阅…')
+  const all = target === ALL
+  checking.value = target
+  t.info(all ? '正在检查全部订阅…' : `正在检查 ${target}`)
   try {
-    const res = await props.store.runCheck(name)
+    // 后端以空串表示检查全部订阅，哨兵值不直接下发。
+    const res = await props.store.runCheck(all ? '' : target)
     if (!res.ok) {
       t.warning(`检查失败：${res.message || '请稍后重试'}`)
       return
@@ -248,9 +273,8 @@ async function onUnsubscribe(sub: Subscription): Promise<void> {
   emit('refreshSide')
 }
 
-/** 「去设置台改规则」：本视图不做编辑器，改规则只有设置台「下载规则」一栏（先说明去处再跳）。 */
+/** 「⚙ 编辑规则」：本视图不做编辑器，直接打开设置窗口并落在「下载规则」栏。 */
 function goRuleSettings(): void {
-  t.info('规则在「设置台 → 下载规则」里改')
   // `switch` 只互换两个弹窗、不带载荷：用一次性便签让设置台实例直接落在「下载规则」栏。
   requestSettingsSection('rule')
   emit('switch')
@@ -260,16 +284,12 @@ function goRuleSettings(): void {
 <template>
   <div class="avh-subs">
     <div class="avh-subs__toolbar">
-      <span class="avh-subs__hint">默认规则：{{ defaultSummary }}</span>
       <div class="avh-subs__spacer" />
-      <v-btn variant="outlined" size="small" prepend-icon="mdi-cog-outline" @click="goRuleSettings">
-        去设置台改规则
-      </v-btn>
       <v-btn
         variant="outlined"
         size="small"
         prepend-icon="mdi-lightning-bolt"
-        :loading="checkBusy"
+        :loading="checking === ALL"
         :disabled="checkBusy || !hasSubs"
         @click="runCheck(ALL)"
       >检查一次</v-btn>
@@ -279,9 +299,15 @@ function goRuleSettings(): void {
     <div class="avh-subs__rulecard">
       <div class="avh-subs__rulehd">
         <div class="avh-subs__ruletitle">默认规则（手动搜索与新建订阅的基准）</div>
-        <div class="avh-subs__hint">分辨率策略：{{ resText }}</div>
-        <div class="avh-subs__hint">规则在「设置台 → 下载规则」里改</div>
+        <v-btn
+          variant="tonal"
+          color="primary"
+          size="small"
+          prepend-icon="mdi-cog-outline"
+          @click="goRuleSettings"
+        >编辑规则</v-btn>
       </div>
+      <div class="avh-subs__hint mb-2">分辨率策略：{{ resText }}</div>
       <div class="avh-subs__rulegrid">
         <div v-for="row in ruleRows" :key="row.label" class="avh-subs__ruleitem">
           <span class="avh-subs__rulelabel">{{ row.label }}</span>
@@ -297,7 +323,17 @@ function goRuleSettings(): void {
         <div class="avh-sub__hd">
           <v-icon :icon="typeIcon(sub)" size="20" class="avh-sub__icon" />
           <div class="avh-sub__main">
-            <div class="avh-sub__name">{{ sub.name }}</div>
+            <!-- 订阅名可点：演员订阅打开作品史，番号订阅打开影片详情（其余类型保持纯文本） -->
+            <div
+              class="avh-sub__name"
+              :class="{ 'avh-sub__name--link': sub.type === 'actor' || sub.type === 'number' }"
+              :title="sub.type === 'actor'
+                ? '打开演员作品史'
+                : sub.type === 'number'
+                  ? '打开影片详情'
+                  : ''"
+              @click="openTarget(sub)"
+            >{{ sub.name }}</div>
             <div class="avh-subs__hint avh-sub__rule">{{ ruleSummary(subRule(sub)) }}</div>
             <div class="avh-subs__hint avh-sub__stat">
               命中 {{ hitsText(sub) }} 次 · 上次检查 {{ lastText(sub) }}
@@ -309,14 +345,14 @@ function goRuleSettings(): void {
               size="small"
               :loading="checking === String(sub.name || '')"
               :disabled="checkBusy"
-              @click="runCheck(String(sub.name || ''))"
+              @click.stop="runCheck(String(sub.name || ''))"
             >检查</v-btn>
             <v-btn
               variant="outlined"
               color="error"
               size="small"
               :disabled="checkBusy"
-              @click="onUnsubscribe(sub)"
+              @click.stop="onUnsubscribe(sub)"
             >取消</v-btn>
           </div>
         </div>
@@ -356,8 +392,14 @@ function goRuleSettings(): void {
   background: rgba(var(--v-theme-on-surface), 0.04);
 }
 
+/* 规则卡头部：标题在左、「编辑规则」按钮在右（窄屏自动折行） */
 .avh-subs__rulehd {
-  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
 }
 
 .avh-subs__ruletitle {
@@ -415,6 +457,16 @@ function goRuleSettings(): void {
 .avh-sub__name {
   font-size: 14px;
   font-weight: 600;
+}
+
+/* 演员 / 番号订阅的名称可点：指针与悬停主色过渡（其余类型的名称保持纯文本） */
+.avh-sub__name--link {
+  cursor: pointer;
+  transition: color 0.18s var(--avh-ease);
+}
+
+.avh-sub__name--link:hover {
+  color: rgb(var(--v-theme-primary));
 }
 
 .avh-sub__rule {

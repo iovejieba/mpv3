@@ -100,12 +100,6 @@ export interface RuleValue {
   savePath?: string
   category?: string
   downloader?: string
-  /** ---- 破解关键字词表（FEAT-20261120-01，与后端 scoring 同键名）---- */
-  crackKeywords?: string[]
-  requireCrackKeyword?: boolean
-  /** ---- JavDB 登录账密（面板代登）---- */
-  javdbUser?: string
-  javdbPass?: string
 }
 
 /** 候选种（`scoring.candidate_from_torrent` / `candidate_from_magnet`）。 */
@@ -210,7 +204,7 @@ export interface QueueItem {
   cover?: string
   /** 演员数组（投影口径；队列行一般用不到，留给密度更高的用法）。 */
   actors?: unknown
-  /** 三段状态（投影口径：`{download, library, scrape}`）。 */
+  /** 状态标签（投影口径：`{download, library}`）。 */
   states?: Record<string, string>
   /** 下载速度（`12.3 MB` 这类可读串，后端从下载器读数里抄的 `dlspeed`）。 */
   speed?: string
@@ -222,6 +216,8 @@ export interface QueueItem {
 
 /** `GET plugin/bootstrap` 的返回（已实测可用，S6 的单一数据源）。 */
 export interface BootstrapPayload {
+  rev?: string
+  unchanged?: boolean
   enabled?: boolean
   sites?: SiteOption[]
   favs?: FavActor[]
@@ -257,12 +253,6 @@ export const RULE_FALLBACK: RuleValue = {
   trigger: 'notify',
   maxPerDay: 6,
   minIntervalMin: 240,
-  // 破解关键字词表默认（FEAT-20261120-01；后端 tasks.DEFAULT_RULE 同口径）
-  crackKeywords: [],
-  requireCrackKeyword: false,
-  // JavDB 登录账密默认
-  javdbUser: '',
-  javdbPass: '',
 }
 
 /**
