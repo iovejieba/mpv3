@@ -355,8 +355,17 @@ async function onPickSubmit(payload: { token: string; washMode: WashMode }): Pro
   emit('refreshSide')
 }
 
-// ---------- 打开详情 ----------
+// ---------- 打开选种弹层 ----------
 
+/**
+ * 点卡片：**直接开选种弹层**，不进 javdb 详情抽屉（1.0.2-beta.2）。
+ *
+ * BT 广场的番号很多是 javdb 上没有的（RSS 素人 / FC2 等，实测 200GANA-3479 直接
+ * 「找不到番号」）——进抽屉必报「详情抓取失败」，而且抽屉的元数据本来就是 javdb
+ * 视角。BT 广场的资源信息（候选规格/大小/采集时间/直下）在选种弹层里是完整的，
+ * 自洽于 Avdb；想看某部片的元数据走「站点搜索」或发现榜。
+ * 现货快照仍登记：同一番号日后从搜索/榜单打开抽屉时，现货区块能直接读到。
+ */
 function openCard(card: PtSquareCard): void {
   const number = numberOf(card)
   if (!number) return
@@ -368,7 +377,7 @@ function openCard(card: PtSquareCard): void {
   rememberSquare(number, snapshot)
   const compact = number.replace(/[-\s]/g, '')
   if (compact && compact !== number) rememberSquare(compact, snapshot)
-  emit('openMovie', { number, id: '' })
+  openPick(card)
 }
 
 // ---------- 生效点 ----------

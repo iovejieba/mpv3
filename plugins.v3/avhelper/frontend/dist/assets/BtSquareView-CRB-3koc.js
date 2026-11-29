@@ -399,7 +399,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
       rememberSquare(number, snapshot);
       const compact = number.replace(/[-\s]/g, "");
       if (compact && compact !== number) rememberSquare(compact, snapshot);
-      emit("openMovie", { number, id: "" });
+      openPick(card);
     }
     watch(key, () => ensure(), { immediate: true });
     watch(cards, (list) => {
@@ -596,6 +596,6 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
   }
 });
 
-const BtSquareView = /* @__PURE__ */ _export_sfc(_sfc_main, [["__scopeId", "data-v-bc94a039"]]);
+const BtSquareView = /* @__PURE__ */ _export_sfc(_sfc_main, [["__scopeId", "data-v-0fcae874"]]);
 
 export { BtSquareView as default };
