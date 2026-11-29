@@ -26,7 +26,9 @@ export interface RuleState {
   avdbEnabled: boolean
   avdbUrl: string
   avdbApiKey: string
-  /** Avdb 账密（BT 广场的「最新采集」列表要登录 Bearer，1.0.2-beta.1 加）。 */
+  /** Avdb 登录令牌（JWT，粘一次长期有效——BT 广场「最新采集」列表用，1.0.2-beta.2）。 */
+  avdbToken: string
+  /** Avdb 账密（没给 token 时的兜底自动登录；Avdb 默认单密码模式，账号可留空）。 */
   avdbUser: string
   avdbPass: string
   /** 资源源顺序（`pt`/`avdb`/`javdb`，顺序有意义）；缺项由后端 `_source_order()` 补尾。 */
@@ -128,6 +130,7 @@ export const RULE_FALLBACK: RuleState = {
   avdbEnabled: false,
   avdbUrl: '',
   avdbApiKey: '',
+  avdbToken: '',
   avdbUser: '',
   avdbPass: '',
   sourceOrder: ['pt', 'avdb', 'javdb'],
@@ -229,6 +232,7 @@ export function toRuleState(raw: unknown): RuleState {
     avdbEnabled: bool(src.avdbEnabled, RULE_FALLBACK.avdbEnabled),
     avdbUrl: str(src.avdbUrl, RULE_FALLBACK.avdbUrl),
     avdbApiKey: str(src.avdbApiKey, RULE_FALLBACK.avdbApiKey),
+    avdbToken: str(src.avdbToken, RULE_FALLBACK.avdbToken),
     avdbUser: str(src.avdbUser, RULE_FALLBACK.avdbUser),
     avdbPass: str(src.avdbPass, RULE_FALLBACK.avdbPass),
     sourceOrder: Array.isArray(src.sourceOrder)

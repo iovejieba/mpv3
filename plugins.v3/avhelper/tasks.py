@@ -58,8 +58,10 @@ DEFAULT_RULE: Dict[str, Any] = {
     "avdbEnabled": False,
     "avdbUrl": "",
     "avdbApiKey": "",
-    # Avdb 账密（BT 广场的「最新采集」列表要登录 Bearer；X-API-Key 只放行单番号查询）。
-    # 明文存 rule kv（与 Emby token / Avdb 令牌同级口径），日志与界面永不回显。
+    # Avdb 登录令牌（BT 广场的「最新采集」列表要登录 JWT；X-API-Key 只放行单番号查询）。
+    # 推荐用法：粘一次 JWT 进 avdbToken（Avdb 的 JWT 无 exp，长期有效），账密留空；
+    # 账密只在没给 token 时作兜底自动登录。明文存 rule kv（与 Emby token 同级口径）。
+    "avdbToken": "",
     "avdbUser": "",
     "avdbPass": "",
     "sourceOrder": ["pt", "avdb", "javdb"],

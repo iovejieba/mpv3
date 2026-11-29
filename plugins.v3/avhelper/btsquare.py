@@ -1,4 +1,4 @@
-"""BT 广场（1.0.2-beta.1）：Avdb「最新采集入库」按番号聚合的浏览与直下。
+"""BT 广场（1.0.2-beta.2）：Avdb「最新采集入库」按番号聚合的浏览与直下。
 
 与 PT 广场（ptsquare.py）同一个骨架：浏览 → 同番号聚合 → 打分 → 批量读侧索引 →
 过滤 → 卡片。三处刻意复用：
@@ -9,16 +9,23 @@
 - **页面缓存**：`ptsquare.PAGES`（键加 `bt:` 前缀，TTL 与容量同一套预算）；
 - **卡片契约**：与 PT 卡逐字段同形（`PtSquareCard`），前端选种弹层原样复用。
 
-数据源是 Avdb 的 `POST /api/v1/articles/search`（最新采集，**登录 Bearer**——X-API-Key
-只放行单番号查询，见 `avdb.py`）。行自带结构化旗标（chinese/uncensored/hd/uhd/free），
-候选构建走 `scoring.candidate_from_avdb`（ed2k 行丢弃，只收 magnet）。
+数据源是 Avdb 的 `POST /api/v1/articles/search`（**最新采集入库**，默认按采集时间倒序；
+行自带 `magnet` / `create_time` / `emby_in_library`）。鉴权走**登录 JWT**——用户粘一次
+token 进设置台即可（Avdb 的 JWT 无 exp，长期有效，见 `avdb.py`）；账密自动登录只作
+兜底。API 令牌（X-API-Key）放行不了这个列表（实测矩阵 2026-11-30）。
 
-翻页口径：Avdb 服务端分页（page_size=50）；本地筛选（中字/4K/免费/有码无码）在聚合后
-做，所以「下一页」按**原始行数**判断（拉满一页就还有更多），同一页内筛完可能只有几张卡。
+行的旗标与 torrents 端点不同：**没有**结构化的中字/无码/分辨率位——中字看
+`has_local_subtitle` 与标题/标签正则，无码与 AI 破解、分辨率全走标题/标签正则
+（`scoring.detect_*`），识别不出的如实显示「未知」，不编造。
+
+翻页口径：Avdb 服务端分页（page_size=50）；库状态过滤（`emby_in_library`）是**服务端**
+参数；本地筛选（中字/4K/免费/有码无码）在聚合后做，所以「下一页」按**原始行数**判断
+（拉满一页就还有更多），同一页内筛完可能只有几张卡。
 """
 
+import json
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from app.sdk.logging import logger
 
@@ -33,6 +40,107 @@ def _aliases(row: Dict[str, Any]) -> List[str]:
     if not text:
         return []
     return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def _row_tags_text(row: Dict[str, Any]) -> str:
+    """行里能当正则语料的文本：tags + resource_tags（JSON 串）+ section/category。"""
+    parts: List[str] = []
+    tags = row.get("tags")
+    if isinstance(tags, list):
+        parts.extend(str(x) for x in tags if x)
+    raw = row.get("resource_tags")
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                parts.extend(str(x) for x in parsed if x)
+        except Exception:                                   # noqa: BLE001 - 坏串当没有
+            pass
+    elif isinstance(raw, list):
+        parts.extend(str(x) for x in raw if x)
+    for key in ("section", "category"):
+        text = str(row.get(key) or "").strip()
+        if text:
+            parts.append(text)
+    return " ".join(parts)
+
+
+def _cover_hint(row: Dict[str, Any]) -> str:
+    """封面候选：Emby 图 → img_list → preview_images → original_images，只收 http(s)。"""
+    for key in ("emby_image_url",):
+        text = str(row.get(key) or "").strip()
+        if text.startswith(("http://", "https://")):
+            return text
+    for key in ("img_list", "preview_images", "original_images"):
+        images = row.get(key)
+        if not isinstance(images, list):
+            continue
+        for image in images:
+            text = str(image or "").strip()
+            if text.startswith(("http://", "https://")):
+                return text
+    return ""
+
+
+def _pubdate_of(row: Dict[str, Any]) -> str:
+    """采集时间（ISO 带 T 与时区）压成「YYYY-MM-DD HH:MM」给卡片；拿不到给空串。"""
+    text = str(row.get("create_time") or row.get("publish_date") or "").strip()
+    if "T" in text and len(text) >= 16:
+        return text.replace("T", " ")[:16]
+    return text[:19]
+
+
+def candidate_from_article(row: Dict[str, Any], pref_sites: Optional[List[str]] = None
+                           ) -> Optional[Dict[str, Any]]:
+    """articles/search 一行 → BT 兜底候选（1.0.2-beta.2）。
+
+    与 `scoring.candidate_from_avdb`（torrents 端点，结构化旗标）不同：采集行的
+    中字/无码/AI 破解/分辨率**没有结构化位**，走标题+标签正则（识别不出如实空）。
+    `magnet` 之外（null / ed2k）的行返回 None 让调用方按「不可用」跳过。
+    """
+    url = str(row.get("magnet") or row.get("download_url") or "").strip()
+    found = scoring._BTIH_RE.search(url)
+    if not url.startswith("magnet:") or not found:
+        return None
+    title = str(row.get("title") or "")
+    website = str(row.get("website") or "").strip() or "avdb"
+    tags_text = _row_tags_text(row)
+    res = scoring.detect_resolution(f"{title} {tags_text}")
+    cnsub = bool(row.get("has_local_subtitle")) or scoring.detect_cnsub(f"{title} {tags_text}")
+    uncensored = scoring.detect_uncensored(f"{title} {tags_text}")
+    ai_uncensored = (website.lower() == "ltx"
+                     or scoring.detect_ai_uncensored(f"{title} {tags_text}"))
+    if ai_uncensored:
+        spec = f"{res or '未知'} / — / AI破解"
+    else:
+        spec = f"{res or '未知'} / —" + (" / 无码" if uncensored else "")
+    try:
+        size_bytes = float(row.get("size_bytes") or 0)
+    except (TypeError, ValueError):
+        size_bytes = 0.0
+    return {
+        "src": "BT",
+        "site": f"Avdb·{website}",
+        "spec": spec,
+        "cnsub": cnsub,
+        "uncensored": uncensored,
+        "aiUncensored": ai_uncensored,
+        "discountLabel": "",
+        "size": scoring.human_size(size_bytes) if size_bytes else "—",
+        "seeders": 0,                      # 采集行没有做种数：按「未知」画，不淘汰
+        "free": False,
+        "res": res,
+        "pref": bool(pref_sites) and website in (pref_sites or []),
+        "group": "",
+        "title": title,
+        "sub": "",
+        "pubdate": _pubdate_of(row),
+        "hash": found.group(1).lower(),
+        "score": 0,
+        "pass": True,
+        "breakdown": "",
+        "picked": False,
+    }
 
 
 def square_payload(plugin: Any, *, website: str = "", kind: str = "all",
@@ -67,9 +175,13 @@ def square_payload(plugin: Any, *, website: str = "", kind: str = "all",
         if isinstance(cached, dict):
             return dict(cached, cachedAt=str(cached.get("cachedAt") or ""))
 
+    # 库状态过滤在 Avdb 服务端做（emby_in_library）：省流量，口径与卡片上的
+    # Emby 索引画像一致（同一个 Emby）。
+    lib_param: Optional[bool] = {"unowned": False, "owned": True}.get(lib_filter)
     rows, reason = avdb.search_articles(
         base, key, rule.get("avdbUser"), rule.get("avdbPass"),
-        page=page, page_size=PAGE_SIZE, website=website, keyword=keyword)
+        page=page, page_size=PAGE_SIZE, website=website, keyword=keyword,
+        token=str(rule.get("avdbToken") or ""), emby_in_library=lib_param)
     if rows is None:
         return fail(reason or "Avdb 查询失败")
     if not rows:
@@ -88,13 +200,13 @@ def square_payload(plugin: Any, *, website: str = "", kind: str = "all",
         site_key = str(row.get("website") or "").strip()
         if site_key and site_key not in websites:
             websites.append(site_key)
-        cand = scoring.candidate_from_avdb(row, pref_sites)
+        cand = candidate_from_article(row, pref_sites)
         if not cand:
-            continue                        # ed2k 行（只收 magnet，纪律同 LTX 时代）
+            continue                        # 无 magnet 的行（待采集/ed2k）
         aliases = _aliases(row)
         display = aliases[0] if aliases else "未知番号"
         norm = emby.norm_key(aliases[0] if aliases else "") or display.upper()
-        cand["_torrent_id"] = str(row.get("id") or "")   # 同番号同题的两条行票据不能相撞
+        cand["_torrent_id"] = str(row.get("tid") or "")  # 同番号同题的两条行票据不能相撞
         group = groups.get(norm)
         if group is None:
             group = {"key": norm, "number": display, "torrents": [],
@@ -103,7 +215,7 @@ def square_payload(plugin: Any, *, website: str = "", kind: str = "all",
             order.append(norm)
         group["websites"].add(site_key)
         if not group.get("cover_hint"):
-            group["cover_hint"] = str(row.get("preview_image") or "")
+            group["cover_hint"] = _cover_hint(row)
         scoring.score_candidate(cand, rule)
         token = ptsquare.remember_ticket(
             f"Avdb·{site_key}", group["number"], "", "", cand)
@@ -140,10 +252,6 @@ def square_payload(plugin: Any, *, website: str = "", kind: str = "all",
         number = str(group["number"])
         view = views.get(number) or {}
         lib_entry = ptsquare._lib_of(lib_index, number)
-        if lib_filter == "unowned" and lib_entry:
-            continue
-        if lib_filter == "owned" and not lib_entry:
-            continue
         rep = options[0]
         actor, actor_jp = ptsquare._actor_of(view)
         cover = ptsquare._cover_of(plugin, group, view)
@@ -173,7 +281,7 @@ def square_payload(plugin: Any, *, website: str = "", kind: str = "all",
 
     payload: Dict[str, Any] = {
         "success": True,
-        # 站点页签：Avdb 的 website 值（x1080x / ltx / …）+ 全部
+        # 来源页签：全部 + 本页见到的 website 值（RSS-Sync / ltx / …）
         "sites": [{"name": "", "adapterLabel": "全部"}]
                  + [{"name": name, "adapterLabel": f"Avdb·{name}"} for name in websites],
         "website": str(website or ""),

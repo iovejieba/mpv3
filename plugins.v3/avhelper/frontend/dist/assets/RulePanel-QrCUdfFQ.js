@@ -325,21 +325,22 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                     "onUpdate:modelValue": _cache[9] || (_cache[9] = (value) => patch("avdbApiKey", value ?? ""))
                   }, null, 8, ["model-value"]),
                   _createVNode(_component_v_text_field, {
-                    "model-value": props.rule.avdbUser,
-                    label: "Avdb 账号（BT 广场用）",
-                    placeholder: "Avdb 网页登录的账号",
+                    "model-value": props.rule.avdbToken,
+                    label: "Avdb 登录令牌（JWT，BT 广场用）",
+                    type: "password",
+                    placeholder: "粘一次即可，长期有效；账密可留空",
                     variant: "outlined",
                     density: "comfortable",
                     clearable: "",
                     "hide-details": "",
                     autocomplete: "off",
-                    "onUpdate:modelValue": _cache[10] || (_cache[10] = (value) => patch("avdbUser", value ?? ""))
+                    "onUpdate:modelValue": _cache[10] || (_cache[10] = (value) => patch("avdbToken", value ?? ""))
                   }, null, 8, ["model-value"]),
                   _createVNode(_component_v_text_field, {
                     "model-value": props.rule.avdbPass,
-                    label: "Avdb 密码",
+                    label: "Avdb 密码（兜底自动登录）",
                     type: "password",
-                    placeholder: "BT 广场「最新采集」要登录态",
+                    placeholder: "没给令牌时用密码现登换 token",
                     variant: "outlined",
                     density: "comfortable",
                     clearable: "",
@@ -348,7 +349,7 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
                     "onUpdate:modelValue": _cache[11] || (_cache[11] = (value) => patch("avdbPass", value ?? ""))
                   }, null, 8, ["model-value"])
                 ]),
-                _cache[29] || (_cache[29] = _createElementVNode("p", { class: "text-caption text-medium-emphasis mb-3" }, " 地址 + API 令牌供资源源（候选注入）使用；账号 + 密码供「BT 广场」的 最新采集列表使用（Avdb 该接口要登录态），只存本地、日志不回显。 ", -1)),
+                _cache[29] || (_cache[29] = _createElementVNode("p", { class: "text-caption text-medium-emphasis mb-3" }, " 地址 + API 令牌供资源源（候选注入）使用；「BT 广场」的最新采集列表要**登录 JWT**： 优先填登录令牌（浏览器 F12 → 应用 → localStorage 里的 token，或填密码让插件自动 登录换取）——Avdb 的 JWT 无过期时间，粘一次长期有效；账号留空即可（默认单密码模式）。 全部只存本地、日志不回显。 ", -1)),
                 _createVNode(_component_v_switch, {
                   "model-value": props.rule.btFallback,
                   color: "primary",
@@ -586,6 +587,6 @@ const _sfc_main = /* @__PURE__ */ _defineComponent({
   }
 });
 
-const RulePanel = /* @__PURE__ */ _export_sfc(_sfc_main, [["__scopeId", "data-v-2b7617e1"]]);
+const RulePanel = /* @__PURE__ */ _export_sfc(_sfc_main, [["__scopeId", "data-v-b261ea15"]]);
 
 export { RulePanel as default };

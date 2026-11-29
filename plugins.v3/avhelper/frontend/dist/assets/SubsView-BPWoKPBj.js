@@ -3,7 +3,7 @@ import { E as EmptyState } from './EmptyState-DuRTDA3Y.js';
 import { h as hostToast } from './usePluginApi-BjaE5nzs.js';
 import { u as useHostConfirm } from './useHostDialogs-BAe2sF63.js';
 import { r as requestSettingsSection } from './settingsJump-CctRPjh8.js';
-import { c as toRuleState } from './settingsModel-BpGr0GMY.js';
+import { c as toRuleState } from './settingsModel-CncXpNv5.js';
 import { t as toRule, s as shortTime } from './storeTypes-Cm6XWz3Q.js';
 import { _ as _export_sfc } from './_plugin-vue_export-helper-pcqpp-6-.js';
 

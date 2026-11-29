@@ -115,9 +115,11 @@ def login(base_url: Any, username: Any, password: Any,
     base = normalize_base(base_url)
     user = str(username or "").strip()
     pwd = str(password or "")
-    if not base or not user or not pwd:
-        return None, "Avdb 账号或密码未配置（设置台「下载规则」Avdb 区）"
-    body = urllib.parse.urlencode({"username": user, "password": pwd}).encode()
+    if not base or not pwd:
+        return None, "Avdb 未配置登录凭据（令牌或密码至少填一个）"
+    # Avdb 默认单密码模式（无账号概念）：username 按其网页 SPA 的形状传空串
+    form = {"username": user, "password": pwd}
+    body = urllib.parse.urlencode(form).encode()
     request = urllib.request.Request(base + "/api/v1/users/login", data=body, method="POST")
     request.add_header("Content-Type", "application/x-www-form-urlencoded")
     try:
@@ -155,33 +157,47 @@ def _bearer(base_url: Any, username: Any, password: Any) -> Tuple[Optional[str],
 
 def search_articles(base_url: Any, api_key: Any, username: Any, password: Any, *,
                     page: int = 1, page_size: int = 50, website: str = "",
-                    keyword: str = "", timeout: float = DEFAULT_TIMEOUT
+                    keyword: str = "", token: str = "",
+                    emby_in_library: Optional[bool] = None,
+                    timeout: float = DEFAULT_TIMEOUT
                     ) -> Tuple[Optional[List[Dict[str, Any]]], str]:
     """Avdb 最新采集列表（BT 广场数据源，`POST /api/v1/articles/search`，登录 Bearer）。
 
+    凭据优先级：显式 `token`（用户粘一次 JWT，免账密——它的 JWT 无 exp，长期有效）
+    → 登录缓存 → 账密现登。采集列表**只认登录 JWT**：X-API-Key 只放行单番号查询与
+    图片代理（实测矩阵 2026-11-30），API 令牌当 Bearer 会被 JWT 签名校验拒绝（「Token 无效」）。
+
     - `page_size` 服务端上限 100（OpenAPI 声明），这里夹到 100；
-    - 401/403 时重登一次再试（token 被服务端作废的场景），仍失败则如实报
-      「登录已失效」——不静默降级成空列表；
+    - `emby_in_library`：库状态服务端过滤（None=不过滤 / True=只看已入库 / False=只看未入库）；
+    - 401/403 且有账密时重登一次再试；显式 token 失效时如实报「令牌已失效」
+      （没有账密就无法自动续期，不静默降级成空列表）；
     - 响应 `data` 可能是行数组也可能是 `{items:[…], total, hasMore}` 信封，两种都接。
     """
     base = normalize_base(base_url)
     key = str(api_key or "").strip()
     if not base or not key:
         return None, "Avdb 未配置完整（地址或令牌为空）"
-    token, reason = _bearer(base, username, password)
-    if not token:
-        return None, reason or "Avdb 登录失败"
+    explicit = str(token or "").strip()
+    has_credentials = bool(str(password or "").strip())
+    if not explicit and not has_credentials:
+        return None, "Avdb 未配置登录凭据（令牌或密码至少填一个）"
+    bearer = explicit
+    if not bearer:
+        bearer, reason = _bearer(base, username, password)
+        if not bearer:
+            return None, reason or "Avdb 登录失败"
     query = {"page": max(1, int(page or 1)),
              "page_size": min(100, max(1, int(page_size or 50))),
              "keyword": str(keyword or "").strip() or None,
-             "website": str(website or "").strip() or None}
-    body = json.dumps(query).encode()
+             "website": str(website or "").strip() or None,
+             "emby_in_library": emby_in_library}
+    body = json.dumps({k: v for k, v in query.items() if v is not None}).encode()
     headers = {"X-API-Key": key, "Accept": "application/json",
                "Content-Type": "application/json"}
     for attempt in (1, 2):
         request = urllib.request.Request(base + "/api/v1/articles/search",
                                          data=body, method="POST")
-        request.add_header("Authorization", "Bearer " + token)
+        request.add_header("Authorization", "Bearer " + bearer)
         for name, value in headers.items():
             request.add_header(name, value)
         try:
@@ -189,12 +205,14 @@ def search_articles(base_url: Any, api_key: Any, username: Any, password: Any, *
                 payload = json.loads(resp.read().decode("utf-8", "replace"))
         except urllib.error.HTTPError as error:
             if error.code in (401, 403):
-                if attempt == 1:
+                if attempt == 1 and not explicit:
                     _TOKENS.pop(base, None)
-                    token, reason = login(base_url, username, password)
-                    if token:
+                    bearer, reason = login(base_url, username, password)
+                    if bearer:
                         continue
                     return None, reason or "Avdb 登录已失效，请检查账号配置"
+                if explicit:
+                    return None, "Avdb 登录令牌已失效，请重新生成并粘贴"
                 return None, "Avdb 登录已失效，请检查账号配置"
             return None, f"Avdb 查询失败：HTTP {error.code}"
         except Exception as error:                          # noqa: BLE001
