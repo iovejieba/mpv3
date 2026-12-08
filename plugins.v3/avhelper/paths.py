@@ -46,21 +46,16 @@ LEGACY_JAVDB = LEGACY_ROOT / "bin" / "javdb"
 
 # javdb-cli 上游（Go 单文件二进制，官方 Release 提供各平台压缩包）
 JAVDB_REPO = "FlanChanXwO/javdb-cli"
-# 自动下载锁定的版本：本插件在这版上实测通过；不追 latest，避免上游改动把用户装崩
-# 0.8.4（2026-11-17）只修了搜索与三个榜单；**实体命令没修**，于是 `actor` / `series` /
-# `maker` / `director` / `code` / `list` 仍在 `client.New(options, "")` 里传空 token ——
-# 演员详情页（`javdb actor <名字>`）在 2026-11-15 之后一律 `JWTVerificationError: Invalid Signature`。
-# 0.8.5（2026-11-20）把这一批连同 browse / tags / collection 一并改成读已保存的默认账号
-# （上游 PR #111），并对缺失/被拒的凭据给出可操作的 `javdb auth login` 提示。
-# CLI 命令/参数/输出结构零变化（`--help` 逐字节相同）；无破坏性变更、无新依赖。
-# **只升二进制不会让这些命令恢复**：必须先 `javdb auth login`（登录态在 ~/.javdb-cli/auth.json，
-# 容器里还要保证它持久化，见 docs/agent/pitfalls.md「取数与站点」）
-JAVDB_VERSION = "0.8.5"
-# 版本下限（0.9.6-beta.1 起的策略，从旧线合并）：**低于它 = 实测已坏**，自动升级不商量——
-# 0.8.2 的搜索/榜单被 JavDB 服务端收紧认证直接打死（JWTVerificationError）；0.8.4 修了
-# 搜索与榜单但实体命令（actor/series/maker/…）仍传空 token，演员页一样死。下限含义是
-# 「已知能用的最老版本」，上游发新版时只提醒不强升（见 `ensure_javdb` 与 /javdb/version）。
-JAVDB_MIN_VERSION = "0.8.5"
+# **推荐版本**（新装/低于下限时下载它）：本插件在这版上实测通过。
+# 0.8.2 → 0.8.4（2026-11-20，CASE-20261120-01）：JavDB 服务端收紧了 rankings/search 的
+# 认证（匿名请求被拒，`JWTVerificationError: Invalid Signature`），0.8.4 修复「已登录
+# 也不带 token」的缺陷（上游 PR #107）。
+JAVDB_VERSION = "0.8.4"
+# **下限版本**（2026-11-20 用户定的策略修订）：低于它的已装二进制**必须**自动升级——
+# 0.8.2 实测已被服务端拒绝，卡在上面等于功能坏死。高于下限的其它版本（用户通过
+# 「检测更新」自选装的新版）一律不动，只在日志/界面提示与本插件实测版本不同。
+# 纯锁定策略这次已经付出代价（服务端一变，用户卡死在旧版等作者 bump），不再用。
+JAVDB_MIN_VERSION = "0.8.4"
 # Go 的 GOOS/GOARCH 命名口径（平台的其它写法在 _platform_tag() 里归一）
 _SYSTEMS = {"linux": "linux", "darwin": "darwin", "windows": "windows"}
 _MACHINES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
@@ -204,22 +199,32 @@ def javdb_ready() -> bool:
     return os.access(javdb_bin(), os.X_OK)
 
 
+def is_managed_javdb(bin_path: Optional[str] = None) -> bool:
+    """二进制是否落在**自动管理路径**（`data_root/bin/javdb`）——只有它允许自动覆盖升级。
+
+    手工指定的 `javdb_bin` / 历史挂载卷 / PATH 上的二进制一律不是：尊重用户的路径
+    选择是 0.4.0 起的约定，「检测更新 → 升级」按钮对它们只提示不代劳。
+    """
+    current = str(bin_path or javdb_bin())
+    try:
+        return Path(current).resolve() == (bin_dir() / "javdb").resolve()
+    except OSError:
+        return False
+
+
 def _platform_tag() -> Tuple[str, str]:
     """当前平台对应的 (GOOS, GOARCH)；不认识的平台返回两个空串。"""
     return (_SYSTEMS.get(platform.system().lower(), ""),
             _MACHINES.get(platform.machine().lower(), ""))
 
 
-def _pick_asset(version: str = "") -> Tuple[str, str]:
-    """算出 (Release 资源文件名, 压缩格式)；平台不受支持时返回两个空串。
-
-    :param version: 资源名里的版本号（install_version 按用户自选版本装）；缺省用推荐版本
-    """
+def _pick_asset(version: str = JAVDB_VERSION) -> Tuple[str, str]:
+    """算出 (Release 资源文件名, 压缩格式)；平台不受支持时返回两个空串。"""
     system, machine = _platform_tag()
     if not system or not machine:
         return "", ""
     ext = "zip" if system == "windows" else "tar.gz"
-    name = f"javdb-cli_{version or JAVDB_VERSION}_{system}_{machine}.{ext}"
+    name = f"javdb-cli_{version}_{system}_{machine}.{ext}"
     return name, ext
 
 
@@ -267,43 +272,6 @@ def _extract_archive(blob: bytes, ext: str, target: Path) -> bool:
     return True
 
 
-def ensure_javdb(proxy: str = "") -> Tuple[bool, str]:
-    """确保 javdb 二进制可用且**不低于下限版本**；缺文件或低于下限时自动下载。
-
-    版本策略（0.9.6-beta.1 用户定的修订，1.0.1-beta.1 从旧线合并；替代纯锁定）：
-
-    - 缺文件 → 装 `JAVDB_VERSION`（推荐版本，实测过）；
-    - 已装版本 **< `JAVDB_MIN_VERSION`**（实测已坏，如 0.8.2/0.8.4）→ 自动升级到推荐版本——
-      这种情况下旧版等于功能坏死，不能等用户发现再动手；
-    - 已装 ≥ 下限但 ≠ 推荐版本（用户在「检测更新」里自选装的新版）→ **不动**，
-      只在日志里说一句「与本插件实测版本不同」；
-    - 以上仅对**自动管理路径**（`data_root/bin/javdb`）生效；手工指定路径永不覆盖，
-      只提示。
-
-    :param proxy: 下载用的代理（内地直连 GitHub 通常不通，沿用插件里那份代理配置）
-    :return: (是否可用, 说明文本)；说明文本用于日志与界面提示，失败原因不吞掉
-    """
-    current = javdb_bin()
-    if javdb_ready():
-        installed = installed_version(current)
-        if not installed:
-            return True, current                       # 版本未知（跑不了 --version）：别动它
-        if version_at_least(installed, JAVDB_MIN_VERSION):
-            note = "" if installed == JAVDB_VERSION else \
-                f"（{installed} ≥ 下限 {JAVDB_MIN_VERSION}，保持不动；" \
-                f"与本插件实测的 {JAVDB_VERSION} 不同，遇到兼容问题请切回）"
-            return True, f"{current}{note}"
-        if is_managed_javdb(current):
-            # 自动管理路径 + 低于下限 → 必须升级（下载失败时旧二进制还在，不会更差）
-            ok, detail = install_version(JAVDB_VERSION, proxy,
-                                         reason=f"已装 {installed} < 下限 {JAVDB_MIN_VERSION}")
-            return (ok, f"{detail}（自动升级：已装 {installed} → {JAVDB_VERSION}）"
-                    if ok else detail)
-        return True, (f"{current}（版本 {installed} 低于下限 {JAVDB_MIN_VERSION}，"
-                      "手工路径不自动升级；请自行更换或清空该配置）")
-    return install_version(JAVDB_VERSION, proxy)
-
-
 def _version_marker(bin_path: str) -> Path:
     """版本标记文件：下载成功后写在二进制旁边（`bin/javdb.version`）。"""
     return Path(bin_path).parent / "javdb.version"
@@ -312,8 +280,9 @@ def _version_marker(bin_path: str) -> Path:
 def installed_version(bin_path: str) -> str:
     """现有二进制的版本号；认不出给空串（= 未知，调用方不拿它做决定）。
 
-    先读下载时写的标记文件（零开销）；标记缺失（存量部署或手工放置的）退回跑一次
-    `javdb --version`（best-effort，8 秒超时，只在插件的守护线程里发生，不阻塞宿主）。
+    先读下载时写的标记文件（零开销）；标记缺失（存量部署在 0.9.5 及更早下载的、
+    手工放置的）退回跑一次 `javdb --version`（best-effort，8 秒超时，只在本插件的
+    守护线程里发生，不阻塞宿主）。
     """
     marker = _version_marker(bin_path)
     try:
@@ -349,7 +318,7 @@ def _version_tuple(text: str) -> Optional[Tuple[int, ...]]:
 
 
 def version_at_least(installed: str, floor: str) -> bool:
-    """installed ≥ floor（逐段数值比较，容忍 0.8 / 0.8.5 / 0.8.5.1 这类长度差）。"""
+    """installed ≥ floor（逐段数值比较，容忍 0.8 / 0.8.4 / 0.8.4.1 这类长度差）。"""
     left, right = _version_tuple(installed), _version_tuple(floor)
     if not left or not right:
         return False
@@ -357,19 +326,6 @@ def version_at_least(installed: str, floor: str) -> bool:
     left += (0,) * (width - len(left))
     right += (0,) * (width - len(right))
     return left >= right
-
-
-def is_managed_javdb(bin_path: Optional[str] = None) -> bool:
-    """二进制是否落在**自动管理路径**（`data_root/bin/javdb`）——只有它允许自动覆盖升级。
-
-    手工指定的 `javdb_bin` / 历史挂载卷 / PATH 上的二进制一律不是：尊重用户的路径
-    选择是 0.4.0 起的约定，「检测更新 → 升级」按钮对它们只提示不代劳。
-    """
-    current = str(bin_path or javdb_bin())
-    try:
-        return Path(current).resolve() == (bin_dir() / "javdb").resolve()
-    except OSError:
-        return False
 
 
 def fetch_latest_version(proxy: str = "", timeout: int = 30) -> Tuple[Optional[str], str]:
@@ -392,6 +348,43 @@ def fetch_latest_version(proxy: str = "", timeout: int = 30) -> Tuple[Optional[s
     return ".".join(str(part) for part in parsed), ""
 
 
+def ensure_javdb(proxy: str = "") -> Tuple[bool, str]:
+    """确保 javdb 二进制可用且**不低于下限版本**；缺文件或低于下限时自动下载。
+
+    版本策略（2026-11-20 用户定的修订，替代纯锁定）：
+
+    - 缺文件 → 装 `JAVDB_VERSION`（推荐版本，实测过）；
+    - 已装版本 **< `JAVDB_MIN_VERSION`**（实测已坏，如 0.8.2）→ 自动升级到推荐版本——
+      这种情况下旧版等于功能坏死，不能等用户发现再动手；
+    - 已装 ≥ 下限但 ≠ 推荐版本（用户在「检测更新」里自选装的新版）→ **不动**，
+      只在日志里说一句「与本插件实测版本不同」；
+    - 以上仅对**自动管理路径**（`data_root/bin/javdb`）生效；手工指定路径永不覆盖，
+      只提示。
+
+    :param proxy: 下载用的代理（内地直连 GitHub 通常不通，沿用插件里那份代理配置）
+    :return: (是否可用, 说明文本)；说明文本用于日志与界面提示，失败原因不吞掉
+    """
+    current = javdb_bin()
+    if javdb_ready():
+        installed = installed_version(current)
+        if not installed:
+            return True, current                       # 版本未知（跑不了 --version）：别动它
+        if version_at_least(installed, JAVDB_MIN_VERSION):
+            note = "" if installed == JAVDB_VERSION else \
+                f"（{installed} ≥ 下限 {JAVDB_MIN_VERSION}，保持不动；" \
+                f"与本插件实测的 {JAVDB_VERSION} 不同，遇到兼容问题请切回）"
+            return True, f"{current}{note}"
+        if is_managed_javdb(current):
+            # 自动管理路径 + 低于下限 → 必须升级（下载失败时旧二进制还在，不会更差）
+            ok, detail = install_version(JAVDB_VERSION, proxy,
+                                         reason=f"已装 {installed} < 下限 {JAVDB_MIN_VERSION}")
+            return (ok, f"{detail}（自动升级：已装 {installed} → {JAVDB_VERSION}）"
+                    if ok else detail)
+        return True, (f"{current}（版本 {installed} 低于下限 {JAVDB_MIN_VERSION}，"
+                      "手工路径不自动升级；请自行更换或清空该配置）")
+    return install_version(JAVDB_VERSION, proxy)
+
+
 def install_version(version: str, proxy: str = "",
                     reason: str = "") -> Tuple[bool, str]:
     """下载并安装**指定版本**到 `javdb_bin()`，写版本标记（「检测更新→升级」与下限升级共用）。
@@ -403,7 +396,7 @@ def install_version(version: str, proxy: str = "",
     parsed = _version_tuple(version)
     if not parsed:
         return False, f"版本号 {version!r} 不合法"
-    plain = ".".join(str(part) for part in parsed)     # "v0.8.5" → "0.8.5"
+    plain = ".".join(str(part) for part in parsed)     # "v0.8.4" → "0.8.4"
     asset, ext = _pick_asset(plain)
     system, machine = _platform_tag()
     if not asset:
@@ -424,3 +417,8 @@ def install_version(version: str, proxy: str = "",
                        + "，可手动指定 javdb_bin")
     _mark_installed(current, plain)
     return True, str(target)
+
+
+def _download_and_install(proxy: str, reason: str = "") -> Tuple[bool, str]:
+    """兼容旧名的薄壳：装推荐版本。"""
+    return install_version(JAVDB_VERSION, proxy, reason)
